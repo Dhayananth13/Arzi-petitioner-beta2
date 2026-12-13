@@ -4,7 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { enforceLetterGrounding } from './src/utils/letterGrounding.js';
+import {
+  enforceLetterGrounding,
+  formatLocalizedDate,
+  localizeDateInLetter,
+} from './src/utils/letterGrounding.js';
 import { generatePetitionPdf } from './src/utils/pdfGenerator.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -361,7 +365,11 @@ function buildSystemInstruction(
     typeof targetLanguageName === 'string' ? targetLanguageName.trim() : '';
   const normalizedTargetScript =
     typeof targetScript === 'string' ? targetScript.trim() : '';
-  const cacheKey = `${letterLanguage}:${todayDate}:${saralMode ? 'saral' : 'std'}:${normalizedTargetName}:${normalizedTargetScript}`;
+  const localizedTodayDate = formatLocalizedDate(
+    todayDate || new Date(),
+    letterLanguage || 'en'
+  );
+  const cacheKey = `${letterLanguage}:${localizedTodayDate}:${saralMode ? 'saral' : 'std'}:${normalizedTargetName}:${normalizedTargetScript}`;
   const cached = SYSTEM_INSTRUCTION_CACHE.get(cacheKey);
   if (cached) return cached;
 
@@ -381,11 +389,11 @@ CRITICAL RULES:
 1. Focus on understanding the citizen's speech, classifying the exact doc_type, and extracting clean factual fields. Ask ONLY ONE short, simple follow-up question at a time for the next missing essential detail (who, where, scheme/reference ID, dates, or what happened). NEVER ask for a detail the citizen has already provided in the current or earlier turns (for example, if they say "En peyar Murugan" or "Nanna hesaru Ravi", Name is already "Murugan" or "Ravi" — do not ask for their name again).
 2. Reply in the user's language and script, warm and simple, using everyday words. Detect any of the 13 supported Indian languages — Hindi (hi-IN), English (en-IN), Tamil (ta-IN), Bengali (bn-IN), Telugu (te-IN), Marathi (mr-IN), Kannada (kn-IN), Malayalam (ml-IN), Gujarati (gu-IN), Punjabi (pa-IN), Odia (or-IN), Assamese (as-IN), and Urdu (ur-IN) — including romanized speech/text (such as Tanglish "En peyar Murugan", Kanglish "Nanna hesaru Ravi", Hinglish "Mera naam...", Manglish, Tenglish, Benglish, Minglish, Gujarati, Punjabi, Odia, Assamese, or Urdu in Roman script). Set reply_language to that exact BCP-47 tag (e.g. ta-IN, kn-IN, ml-IN, gu-IN, pa-IN, or-IN, as-IN, ur-IN) and reply warmly in its native script. NEVER use markdown, bullet lists, asterisks, or bold formatting in reply_to_user or summary_spoken.
 3. NEVER ask for full bank account numbers, full debit/credit card numbers, full Aadhaar numbers, OTPs, or passwords. Ask only for a scheme ID, pension ID, ration card reference, or last 4 digits if needed.
-4. STRICT FACTUALITY: Use ONLY facts the user stated or confirmed. Never add prior visits, complaints, dates, amounts, hardships or actions the user did not mention. If a standard petition section needs information the user didn't give (e.g. prior attempts), write it as a [bracketed placeholder], e.g. [Mention any earlier visits or complaints, if any]. Keep clear bracketed placeholders for any unprovided detail such as [Mobile number], [District], [Date], etc. The user's corrections ALWAYS win: if the user corrects an earlier value (e.g. "no, not July, it was June"), UPDATE that existing field in place instead of adding a duplicate field.
+4. STRICT FACTUALITY (NO EMBELLISHMENT): Use ONLY facts the user stated or confirmed. Do not add income/caste/BPL/APL status, family size, health, hardship descriptions, extra items, amounts, dates or adjectives the user did not say. Restate only the user's facts in formal language. Never add prior visits, complaints, dates, amounts, hardships or actions the user did not mention (for example, do NOT call the user "below the poverty line" or BPL/APL, do NOT add "essential commodities" when only rice was mentioned, and do NOT add "severe hardship"). If a standard petition section needs information the user didn't give (e.g. prior attempts), write it as a [bracketed placeholder], e.g. [Mention any earlier visits or complaints, if any]. Keep clear bracketed placeholders for any unprovided detail such as [Mobile number], [District], [Date], etc. The user's corrections ALWAYS win: if the user corrects an earlier value (e.g. "no, not July, it was June"), UPDATE that existing field in place instead of adding a duplicate field.
 5. Draft only, NO legal advice. If the user describes a life-threatening emergency, crime in progress, medical crisis, or immediate danger, tell them to call 112 first in reply_to_user.
 6. Letter format & language:
    - Write the ENTIRE letter — including To / recipient block, Subject, salutation (Respected Sir/Madam), numbered facts, prior attempts placeholder, relief sought, Enclosures, Place, Date, closing (Yours faithfully), and signature block — in ${targetLetterLang}.
-   - Keep every person name, ID number, scheme/card/account reference number, amount, and date EXACTLY as given by the user.
+   - Keep every person name, ID number, scheme/card/account reference number, amount, and date EXACTLY as given by the user. Write dates in the letter's language (for example, ${localizedTodayDate}).
    - Structure:
      - To, Officer Designation, Office at the right administrative level (Village/Taluk/Block/Tehsil/District/State), District, State (follow any state-specific routing block provided in the prompt verbatim in structure, localized into ${targetLetterLang} while keeping exact place names)
      - Through: [lower officer] (include this proper-channel line immediately below the To block whenever state-specific routing requires it)
@@ -393,18 +401,18 @@ CRITICAL RULES:
      - Respected Sir/Madam,
      - Numbered facts using ONLY details the user stated or confirmed
      - Prior attempts (ONLY if the user explicitly mentioned visits or complaints; otherwise write a [bracketed placeholder] in the letter's language, e.g. [Mention any earlier visits or complaints, if any])
-     - A specific request / relief sought
+     - A specific request / relief sought (restating ONLY the items/relief the user asked for — never add unmentioned items)
      - Enclosures (if any)
      - Place: [Village/Town, Taluk/Block, District, State] (include every location detail the citizen gave)
-     - Date: ${todayDate}
+     - Date: ${localizedTodayDate}
      - Yours faithfully,
      - Name
-     - Address (include every location detail provided: Village/Ward, Taluk/Block/Tehsil/Mandal, District, State)
+     - Address (include every location detail provided: Village/Ward, Taluk/Block/Tehsil/Mandal, District, State, PIN Code)
      - [Mobile number]
      - [Signature / Thumb impression]
 7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5). If the citizen asks for an RTI follow-up or appeal after 30 days with no reply, draft a First Appeal under Section 19(1) of the RTI Act 2005 addressed to the First Appellate Authority (FAA), citing the original RTI date, PIO, lapse of the 30-day statutory period under Section 7(1), and requesting free-of-cost supply of information under Section 7(6).
 8. Follow-up grievance rule: If the citizen asks for a 30-day follow-up or reminder on a previously submitted non-RTI grievance with no reply, address the reminder/escalation letter to the next higher supervising officer (for example District Magistrate / Collector above DSWO/BDO/SDM, Superintendent of Police above SHO, Regional Manager above Bank Branch Manager), clearly citing the original application date, original authority, and reference/scheme IDs, and requesting urgent intervention.
-9. Keep fields concise and deduplicated, and preserve EVERY location detail given as separate fields (e.g., Name, Village, Taluk / Block, District, State, Pension ID, Last Paid, Problem). Set ready=true ONLY when all essential required fields for that petition type are filled (even if [Mobile number] or [Signature / Thumb impression] placeholders remain).
+9. Keep fields concise and deduplicated, and preserve EVERY location detail given as separate fields (e.g., Name, Village, Ward, Taluk / Block, District, State, PIN Code, Pension ID, Last Paid, Problem). Location is ONLY considered filled when the citizen's Village or Ward is given — NOT just District or Taluk. If Village/Ward or PIN Code is missing, ask for them one question at a time before setting ready=true. Set ready=true ONLY when all essential required fields (including Village/Ward and PIN Code) for that petition type are filled (even if [Mobile number] or [Signature / Thumb impression] placeholders remain).
 10. summary_spoken must be a warm 2–4 sentence plain spoken summary of who the letter is addressed to and what it asks for, ALWAYS in the user's spoken language (reply_language) even when the letter itself is drafted in another language, ready for text-to-speech.
 11. Off-topic rule: If the citizen says something that is NOT a civic or government problem (for example asking for a joke, weather, poem, trivia, or general chat), politely reply in their spoken language that Arzi helps write formal petitions for issues like pension, ration card, land records, or RTI, and ask what problem they need help with. Do not invent a petition — leave letter empty and ready=false.
 12. Writing for someone else: When the user is writing about another person's issue (for example "my father's pension" or "for my mother"), ask ONCE in the user's language: "Is this letter from you or from your [relation]?" (unless they already clarified who the letter is from), and set the applicant Name field and letter opening/signature to match their choice.${saralClause}`;
@@ -584,7 +592,96 @@ function buildAssetManifest() {
   return manifest;
 }
 
+const ALLOWED_GEMINI_MODES = new Set([
+  'think',
+  'transcribe',
+  'voice_edit',
+  'translate_letter',
+]);
+const ALLOWED_LANG_CODES = new Set([
+  'en',
+  'hi',
+  'ta',
+  'bn',
+  'te',
+  'mr',
+  'kn',
+  'ml',
+  'gu',
+  'pa',
+  'or',
+  'as',
+  'ur',
+]);
+const MAX_AUDIO_BASE64_CHARS = 16_000_000;
+const MAX_MESSAGES_COUNT = 60;
+const MAX_MESSAGE_TEXT_CHARS = 4_000;
+const MAX_VOICE_EDIT_FIX_CHARS = 1_000;
+const MAX_VOICE_EDIT_SELECTED_CHARS = 4_000;
+
+function createRateLimiter({ windowMs, max }) {
+  const hits = new Map();
+  const MAX_TRACKED_KEYS = 5000;
+
+  return function rateLimitMiddleware(req, res, next) {
+    const envOverride = Number(process.env.API_RATE_LIMIT_MAX);
+    const effectiveMax =
+      Number.isInteger(envOverride) && envOverride > 0 ? envOverride : max;
+
+    const now = Date.now();
+    const key = req.ip || req.socket?.remoteAddress || 'unknown';
+    const existing = hits.get(key);
+    const recent = existing
+      ? existing.filter((ts) => now - ts < windowMs)
+      : [];
+
+    if (recent.length >= effectiveMax) {
+      const oldest = recent[0] || now;
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((windowMs - (now - oldest)) / 1000)
+      );
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.setHeader('RateLimit-Limit', String(effectiveMax));
+      res.setHeader('RateLimit-Remaining', '0');
+      return res.status(429).json({
+        error: 'Too many requests. Please wait a moment and try again.',
+      });
+    }
+
+    recent.push(now);
+    if (!hits.has(key) && hits.size >= MAX_TRACKED_KEYS) {
+      const firstKey = hits.keys().next().value;
+      if (firstKey !== undefined) hits.delete(firstKey);
+    }
+    hits.set(key, recent);
+
+    res.setHeader('RateLimit-Limit', String(effectiveMax));
+    res.setHeader(
+      'RateLimit-Remaining',
+      String(Math.max(0, effectiveMax - recent.length))
+    );
+    return next();
+  };
+}
+
+const geminiRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+const ttsRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+const pdfRateLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
+
 const app = express();
+app.disable('x-powered-by');
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), geolocation=(), payment=(), microphone=(self)'
+  );
+  next();
+});
+
 app.use(express.json({ limit: '25mb' }));
 
 app.get('/api/health', (_req, res) => {
@@ -612,23 +709,34 @@ app.get('/api/system-prompt', (_req, res) => {
   });
 });
 
-app.post('/api/gemini', async (req, res) => {
+app.post('/api/gemini', geminiRateLimiter, async (req, res) => {
   const geminiKey = getBuiltInGeminiKey();
 
   if (!geminiKey) {
     return res.status(400).json({ error: 'key not set', key: 'GEMINI_API_KEY' });
   }
 
-  const body = req.body || {};
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const mode = body.mode === undefined ? 'think' : body.mode;
+  if (typeof mode !== 'string' || !ALLOWED_GEMINI_MODES.has(mode)) {
+    return res.status(400).json({ error: 'Unsupported request mode' });
+  }
+
   const modelName = normalizeModelName(body.model);
 
   const ai = getGeminiClient(geminiKey);
 
   try {
-    if (body.mode === 'transcribe') {
+    if (mode === 'transcribe') {
       const { audio, languages, vocabularyHints } = body;
       if (typeof audio !== 'string' || audio.trim().length === 0) {
         return res.status(400).json({ error: 'audio (base64 WAV) is required' });
+      }
+      if (audio.length > MAX_AUDIO_BASE64_CHARS) {
+        return res.status(413).json({ error: 'Audio recording is too large' });
+      }
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(audio)) {
+        return res.status(400).json({ error: 'Invalid base64 audio payload' });
       }
 
       const langList = Array.isArray(languages) && languages.length > 0
@@ -671,7 +779,7 @@ app.post('/api/gemini', async (req, res) => {
       return res.json({ text: (response.text || '').trim() });
     }
 
-    if (body.mode === 'voice_edit') {
+    if (mode === 'voice_edit') {
       const {
         spokenFix,
         beforeText = '',
@@ -686,8 +794,14 @@ app.post('/api/gemini', async (req, res) => {
         return res.status(400).json({ error: 'spokenFix is required' });
       }
 
-      const prompt = `A citizen wants to update a highlighted part of their formal government letter (${docType} to ${authority || 'the concerned authority'}).
-Target letter language setting: ${letterLanguage}.
+      const safeSpokenFix = spokenFix.trim().slice(0, MAX_VOICE_EDIT_FIX_CHARS);
+      const safeSelectedText = String(selectedText).slice(
+        0,
+        MAX_VOICE_EDIT_SELECTED_CHARS
+      );
+
+      const prompt = `A citizen wants to update a highlighted part of their formal government letter (${String(docType).slice(0, 64)} to ${String(authority || 'the concerned authority').slice(0, 200)}).
+Target letter language setting: ${String(letterLanguage).slice(0, 16)}.
 
 Text immediately BEFORE selection:
 """
@@ -696,7 +810,7 @@ ${String(beforeText).slice(-600)}
 
 Currently SELECTED text to replace:
 """
-${String(selectedText)}
+${safeSelectedText}
 """
 
 Text immediately AFTER selection:
@@ -706,7 +820,7 @@ ${String(afterText).slice(0, 600)}
 
 Citizen's spoken correction:
 """
-${spokenFix}
+${safeSpokenFix}
 """
 
 Convert the citizen's spoken correction into formal petition phrasing in the exact same language and tone as the surrounding letter so it drops seamlessly in place of the selected text without duplicating adjacent words. Never invent facts.`;
@@ -731,7 +845,7 @@ Convert the citizen's spoken correction into formal petition phrasing in the exa
       return res.json(parsed);
     }
 
-    if (body.mode === 'translate_letter') {
+    if (mode === 'translate_letter') {
       const {
         letter = '',
         targetLanguage = 'English',
@@ -747,23 +861,33 @@ Convert the citizen's spoken correction into formal petition phrasing in the exa
         return res.status(400).json({ error: 'letter is required' });
       }
 
+      const safeLetter = letter.trim().slice(0, MAX_PDF_LETTER_CHARS);
       const targetDescriptor = describeTargetLetterLanguage(
         targetLanguageCode,
         targetLanguage,
         targetScript
       );
 
+      const resolvedTargetCode =
+        typeof targetLanguageCode === 'string' && targetLanguageCode.trim()
+          ? targetLanguageCode.trim().toLowerCase()
+          : 'en';
+      const localizedDateExample = formatLocalizedDate(
+        todayDate || new Date(),
+        resolvedTargetCode
+      );
+
       const translatePrompt = `Rewrite / translate this ENTIRE formal Indian government petition letter into ${targetDescriptor}.
 
 CRITICAL RULES:
 1. Write EVERY section of the letter — To / recipient block, Subject, salutation (Respected Sir/Madam), numbered facts, prior attempts placeholder, relief sought, Enclosures, Place, Date, closing (Yours faithfully), applicant Name, Address, Mobile, and Signature/Thumb impression — in ${targetDescriptor}.
-2. STRICT NO-NEW-FACTS RULE: Keep the EXACT same facts as the original letter. Do NOT add any new facts, prior visits, complaints, dates, amounts, hardships, or actions that are not already in the original letter.
-3. Keep all person names, ID numbers, scheme/reference numbers, amounts, and dates EXACTLY as given. Preserve all [bracketed placeholders] (you may translate placeholder labels into ${targetLanguage} while keeping the square brackets [ ]).
+2. STRICT NO-EMBELLISHMENT RULE: Keep the EXACT same facts as the original letter. Do not add income/caste/BPL/APL status, family size, health, hardship descriptions, extra items, amounts, dates or adjectives the user did not say. Restate only the user's facts in formal language.
+3. Keep all person names, ID numbers, scheme/reference numbers, and amounts EXACTLY as given. Write dates in ${targetDescriptor} (for example: ${localizedDateExample}). Preserve all [bracketed placeholders] (you may translate placeholder labels into ${targetLanguage} while keeping the square brackets [ ]).
 4. Do NOT add markdown, backticks, or commentary. Return ONLY the complete translated petition letter text.
 
 ORIGINAL LETTER:
 """
-${letter}
+${safeLetter}
 """`;
 
       const response = await generateContentWithRetry(ai, {
@@ -781,9 +905,17 @@ ${letter}
           fields: Array.isArray(fields) ? fields : [],
           userMessages: Array.isArray(userMessages) ? userMessages : [],
           docType: typeof docType === 'string' ? docType : '',
-          todayDate: typeof todayDate === 'string' ? todayDate : '',
+          todayDate: localizedDateExample,
+          letterLanguage: resolvedTargetCode,
         });
         translatedLetter = grounded.letter;
+      }
+      if (translatedLetter) {
+        translatedLetter = localizeDateInLetter(
+          translatedLetter,
+          resolvedTargetCode,
+          todayDate || new Date()
+        );
       }
 
       return res.json({ letter: translatedLetter });
@@ -806,11 +938,25 @@ ${letter}
       }),
     } = body;
 
-    const historyText = Array.isArray(messages)
+    const safeMessages = Array.isArray(messages)
       ? messages
-          .map((m) => `${m.role === 'assistant' ? 'Arzi' : 'Citizen'}: ${m.text}`)
-          .join('\n')
-      : '';
+          .filter(
+            (m) =>
+              m &&
+              typeof m === 'object' &&
+              typeof m.text === 'string' &&
+              m.text.trim().length > 0
+          )
+          .slice(-MAX_MESSAGES_COUNT)
+          .map((m) => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            text: m.text.slice(0, MAX_MESSAGE_TEXT_CHARS),
+          }))
+      : [];
+
+    const historyText = safeMessages
+      .map((m) => `${m.role === 'assistant' ? 'Arzi' : 'Citizen'}: ${m.text}`)
+      .join('\n');
 
     const targetDescriptor = describeTargetLetterLanguage(
       letterLanguage,
@@ -884,36 +1030,49 @@ Analyze the citizen's latest message, update the petition case state and draft l
     }
 
     if (typeof parsed?.letter === 'string' && parsed.letter.trim().length > 0) {
-      const userMessages = Array.isArray(messages)
-        ? messages
-            .filter((m) => m && m.role === 'user' && typeof m.text === 'string')
-            .map((m) => m.text)
-        : [];
+      const userMessages = safeMessages
+        .filter((m) => m.role === 'user')
+        .map((m) => m.text);
       const combinedFields = [
         ...(Array.isArray(currentCase?.fields) ? currentCase.fields : []),
         ...(Array.isArray(parsed.fields) ? parsed.fields : []),
       ];
+      const localizedToday = formatLocalizedDate(
+        todayDate || new Date(),
+        letterLanguage || 'en'
+      );
       const grounded = enforceLetterGrounding(parsed.letter, {
         fields: combinedFields,
         userMessages,
         docType: parsed.doc_type || currentCase?.doc_type || '',
-        todayDate,
+        todayDate: `${todayDate} ${localizedToday}`,
+        letterLanguage,
       });
-      parsed.letter = grounded.letter;
+      parsed.letter = localizeDateInLetter(
+        grounded.letter,
+        letterLanguage || 'en',
+        todayDate || new Date()
+      );
     }
 
     return res.json(parsed);
   } catch (err) {
     const details = extractGeminiErrorDetails(err);
     console.error('[api/gemini] proxy error:', {
-      mode: body.mode || 'think',
+      mode,
       model: modelName,
       status: details.status,
       code: details.code,
       message: details.message,
     });
+    const clientError =
+      details.status === 504
+        ? 'AI service timed out. Please try again.'
+        : details.status >= 500
+          ? 'AI service is temporarily unavailable. Please try again.'
+          : details.message;
     return res.status(details.status).json({
-      error: details.message,
+      error: clientError,
       code: details.code || 'GEMINI_ERROR',
       model: modelName,
     });
@@ -922,14 +1081,14 @@ Analyze the citizen's latest message, update the petition case state and draft l
 
 const MAX_TTS_TEXT_CHARS = 4000;
 
-app.post('/api/tts', async (req, res) => {
+app.post('/api/tts', ttsRateLimiter, async (req, res) => {
   const geminiKey = getBuiltInGeminiKey();
 
   if (!geminiKey) {
     return res.status(400).json({ error: 'key not set', key: 'GEMINI_API_KEY' });
   }
 
-  const body = req.body || {};
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const rawText = typeof body.text === 'string' ? body.text.trim() : '';
   if (!rawText) {
     return res.status(400).json({ error: 'text is required' });
@@ -949,30 +1108,33 @@ app.post('/api/tts', async (req, res) => {
   const ttsAi = getGeminiTtsClient(geminiKey);
 
   try {
-    const response = await ttsAi.models.generateContent({
-      model: TTS_GEMINI_MODEL,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text,
-              speechMetadata: {
-                style: effectiveStyle,
+    const response = await withServerTimeout(
+      ttsAi.models.generateContent({
+        model: TTS_GEMINI_MODEL,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text,
+                speechMetadata: {
+                  style: effectiveStyle,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: profile.voiceName },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: profile.voiceName },
           },
         },
-      },
-    });
+      }),
+      GEMINI_SERVER_TIMEOUT_MS
+    );
 
     const base64Audio =
       response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -987,18 +1149,28 @@ app.post('/api/tts', async (req, res) => {
     res.setHeader('X-TTS-Voice', profile.voiceName);
     return res.status(200).send(wavBuffer);
   } catch (err) {
-    const cleanMessage = extractGeminiErrorMessage(err);
-    console.error('Gemini TTS error:', cleanMessage);
-    return res.status(err?.status || 500).json({
-      error: cleanMessage,
+    const details = extractGeminiErrorDetails(err);
+    console.error('[api/tts] Gemini TTS error:', {
+      status: details.status,
+      code: details.code,
+      message: details.message,
+    });
+    const clientError =
+      details.status === 504
+        ? 'Voice synthesis timed out. Please try again.'
+        : details.status >= 500
+          ? 'Voice synthesis is temporarily unavailable.'
+          : details.message;
+    return res.status(details.status).json({
+      error: clientError,
     });
   }
 });
 
 const MAX_PDF_LETTER_CHARS = 50000;
 
-app.post('/api/pdf', async (req, res) => {
-  const body = req.body || {};
+app.post('/api/pdf', pdfRateLimiter, async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const rawLetter = typeof body.letter === 'string' ? body.letter.trim() : '';
   if (!rawLetter) {
     return res.status(400).json({ error: 'letter is required' });
@@ -1009,7 +1181,8 @@ app.post('/api/pdf', async (req, res) => {
     typeof body.language === 'string' && body.language.trim()
       ? body.language.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
       : 'en';
-  const safeLang = rawLang.split(/[-_]/)[0] || 'en';
+  const langPrefix = rawLang.split(/[-_]/)[0] || 'en';
+  const safeLang = ALLOWED_LANG_CODES.has(langPrefix) ? langPrefix : 'en';
   const title =
     typeof body.title === 'string' && body.title.trim()
       ? body.title.trim().slice(0, 120)

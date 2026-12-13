@@ -5,8 +5,12 @@ import PDFDocument from 'pdfkit';
 const SYSTEM_NOTO_DIRS = [
   '/usr/share/fonts/truetype/noto',
   '/usr/share/fonts/opentype/noto',
+  '/usr/share/fonts/noto',
   '/usr/local/share/fonts/noto',
 ];
+
+const RESOLVED_FONT_PATH_CACHE = new Map();
+const FONT_BUFFER_CACHE = new Map();
 
 const SCRIPT_FONT_FILES = {
   latin: {
@@ -130,6 +134,11 @@ export function detectDominantScript(text = '', languageHint = '') {
 }
 
 export function resolveNotoFontPath(scriptKey, weight = 'regular') {
+  const cacheKey = `${scriptKey}:${weight}`;
+  if (RESOLVED_FONT_PATH_CACHE.has(cacheKey)) {
+    return RESOLVED_FONT_PATH_CACHE.get(cacheKey);
+  }
+
   const spec = SCRIPT_FONT_FILES[scriptKey] || SCRIPT_FONT_FILES.latin;
   const candidates = weight === 'bold' ? spec.bold : spec.regular;
 
@@ -137,6 +146,7 @@ export function resolveNotoFontPath(scriptKey, weight = 'regular') {
     for (const file of candidates) {
       const fullPath = path.join(dir, file);
       if (fs.existsSync(fullPath)) {
+        RESOLVED_FONT_PATH_CACHE.set(cacheKey, fullPath);
         return fullPath;
       }
     }
@@ -144,9 +154,22 @@ export function resolveNotoFontPath(scriptKey, weight = 'regular') {
 
   // Fallback to latin Noto Sans if a specific script file wasn't found
   if (scriptKey !== 'latin') {
-    return resolveNotoFontPath('latin', weight);
+    const fallback = resolveNotoFontPath('latin', weight);
+    RESOLVED_FONT_PATH_CACHE.set(cacheKey, fallback);
+    return fallback;
   }
+  RESOLVED_FONT_PATH_CACHE.set(cacheKey, null);
   return null;
+}
+
+function readCachedFontBuffer(fontPath) {
+  if (!fontPath) return null;
+  if (FONT_BUFFER_CACHE.has(fontPath)) {
+    return FONT_BUFFER_CACHE.get(fontPath);
+  }
+  const buf = fs.readFileSync(fontPath);
+  FONT_BUFFER_CACHE.set(fontPath, buf);
+  return buf;
 }
 
 /**
@@ -257,7 +280,8 @@ export async function generatePetitionPdf({
       return null;
     }
     const fontId = `noto_${scriptKey}`;
-    doc.registerFont(fontId, fontPath);
+    const fontBuffer = readCachedFontBuffer(fontPath);
+    doc.registerFont(fontId, fontBuffer || fontPath);
     doc.font(fontId);
     const fkFont = doc._font?.font || null;
     const entry = { fontId, fontPath, fkFont };
@@ -379,7 +403,8 @@ export function inspectTextGlyphCoverage(letter, language = 'en') {
     const fontPath = resolveNotoFontPath(scriptKey, 'regular');
     if (!fontPath) return null;
     const id = `chk_${scriptKey}`;
-    doc.registerFont(id, fontPath);
+    const fontBuffer = readCachedFontBuffer(fontPath);
+    doc.registerFont(id, fontBuffer || fontPath);
     doc.font(id);
     const fk = doc._font?.font || null;
     cache.set(scriptKey, fk);

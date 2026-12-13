@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import {
   X,
   FileText,
@@ -15,6 +15,7 @@ import {
   daysSinceSubmitted,
   getNextHigherOfficer,
 } from '../utils/applications';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
 interface ApplicationsDrawerProps {
   open: boolean;
@@ -39,14 +40,8 @@ export function ApplicationsDrawer({
   onDeleteApplication,
   onSimulateThirtyDays,
 }: ApplicationsDrawerProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  useAccessibleDialog(open, onClose, drawerRef);
 
   if (!open) return null;
 
@@ -64,16 +59,23 @@ export function ApplicationsDrawer({
       className="no-print fixed inset-0 z-50 flex justify-end bg-[#1d2a4d]/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="My applications"
+      aria-labelledby="applications-drawer-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-full w-full max-w-lg flex-col border-l-2 border-[#1d2a4d]/20 bg-[#f6f1e7] shadow-2xl">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="flex h-full w-full max-w-lg flex-col border-l-2 border-[#1d2a4d]/20 bg-[#f6f1e7] shadow-2xl"
+      >
         {/* Drawer Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[#1d2a4d]/15 bg-[#fffdf8] px-5 py-4">
           <div className="min-w-0">
-            <h2 className="font-heading text-xl font-bold text-[#1d2a4d]">
+            <h2
+              id="applications-drawer-title"
+              className="font-heading text-xl font-bold text-[#1d2a4d]"
+            >
               My applications · मेरी अर्ज़ियाँ
             </h2>
             <p className="mt-0.5 text-xs font-medium text-[#1d2a4d]/70">

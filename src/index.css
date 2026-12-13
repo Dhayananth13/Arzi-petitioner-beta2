@@ -144,6 +144,30 @@
   animation-delay: 0.48s;
 }
 
+/* High-contrast keyboard focus ring for WCAG 2.1 AA navigation */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--stamp-red);
+  outline-offset: 2px;
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  .arzi-progress-bar,
+  .arzi-wave-bar,
+  .animate-pulse,
+  .animate-spin {
+    animation: none !important;
+  }
+
+  .filler-strike {
+    transition: none !important;
+  }
+}
+
 /* Print stylesheet: print ONLY the petition letter cleanly */
 @media print {
   @page {

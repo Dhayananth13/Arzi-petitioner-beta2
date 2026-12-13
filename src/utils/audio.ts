@@ -10,6 +10,15 @@ export { encodePcm16Wav };
 
 export type MicStopReason = 'manual' | 'silence' | 'max_duration' | 'no_speech';
 
+export const MIC_AUDIO_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1,
+  },
+};
+
 export interface MicRecordingOptions {
   /** Called once when VAD or the turn timer stops capture automatically. */
   onAutoStop?: (reason: Exclude<MicStopReason, 'manual'>) => void;
@@ -17,22 +26,30 @@ export interface MicRecordingOptions {
   silenceMs?: number;
   /** Initial room-noise calibration window in milliseconds (default 500ms). */
   calibrationMs?: number;
+  /** Minimum sustained speech burst duration to count as real speech (default 600ms). */
+  minSpeechBurstMs?: number;
   /** Hard maximum turn length in milliseconds (default 30000ms). */
   maxDurationMs?: number;
   /** Time after calibration with zero detected speech before signaling no_speech (default 7000ms). */
   noSpeechTimeoutMs?: number;
   /** Disable VAD auto-stop (e.g. manual-only recording). Defaults to true (VAD enabled). */
   enableVad?: boolean;
+  /** When true, raises the VAD noise threshold further for crowded rooms. */
+  noisyRoomMode?: boolean;
+  /** When false (hold-to-talk), VAD still filters noise/bursts but does not auto-stop on silence. */
+  autoStopOnSilence?: boolean;
 }
 
 export interface ActiveRecording {
   stop: () => Promise<string>;
   cancel: () => void;
   hadSpeech: () => boolean;
+  getSpeechDurationMs: () => number;
 }
 
 export const DEFAULT_SILENCE_MS = 1500;
 export const DEFAULT_CALIBRATION_MS = 500;
+export const DEFAULT_MIN_SPEECH_BURST_MS = 600;
 export const DEFAULT_MAX_TURN_MS = 30_000;
 export const DEFAULT_NO_SPEECH_TIMEOUT_MS = 7000;
 
@@ -53,17 +70,28 @@ export function calculateRms(samples: ArrayLike<number>): number {
 /**
  * Computes an adaptive speech-activity RMS threshold from the measured
  * room background noise floor (captured during the initial 500ms).
+ * Normal mode requires sound clearly louder than background (~2.5x).
+ * Noisy room mode raises the threshold further (~3.8x + higher floor).
  */
-export function computeAdaptiveVadThreshold(noiseFloorRms: number): number {
+export function computeAdaptiveVadThreshold(
+  noiseFloorRms: number,
+  noisyRoomMode = false
+): number {
   const safeFloor = Number.isFinite(noiseFloorRms) && noiseFloorRms > 0 ? noiseFloorRms : 0;
-  return Math.min(0.18, Math.max(0.015, safeFloor * 2.4 + 0.009));
+  if (noisyRoomMode) {
+    return Math.min(0.32, Math.max(0.032, safeFloor * 3.8 + 0.025));
+  }
+  return Math.min(0.2, Math.max(0.015, safeFloor * 2.5 + 0.01));
 }
 
 export interface AdaptiveVadConfig {
   calibrationMs?: number;
   silenceMs?: number;
+  minSpeechBurstMs?: number;
   maxDurationMs?: number;
   noSpeechTimeoutMs?: number;
+  noisyRoomMode?: boolean;
+  autoStopOnSilence?: boolean;
 }
 
 export interface VadStepResult {
@@ -72,14 +100,18 @@ export interface VadStepResult {
   calibrated: boolean;
   threshold: number;
   hasDetectedSpeech: boolean;
+  speechDurationMs: number;
 }
+
+const MAX_INTRA_WORD_DIP_MS = 150;
 
 /**
  * Pure, deterministic state machine for adaptive RMS voice-activity detection:
- * 1. First 500ms: calibrates room background noise floor (median RMS).
- * 2. Detects speech when RMS exceeds the adaptive threshold (sustained or clear peak).
- * 3. Treats speech as ended after 1500ms continuously below threshold.
- * 4. Caps any turn at 30 seconds and detects silent turns after noSpeechTimeoutMs.
+ * 1. First 500ms: calibrates room background noise floor.
+ * 2. Counts only sound clearly louder than background (2.5x normal, 3.8x noisy room).
+ * 3. Ignores speech bursts shorter than 600ms (coughs, clatter, passing words).
+ * 4. Treats speech as ended after 1500ms continuously below threshold (unless hold-to-talk).
+ * 5. Caps any turn at 30 seconds and detects silent turns after noSpeechTimeoutMs.
  */
 export function createAdaptiveVadMonitor(
   startedAtMs: number,
@@ -87,14 +119,19 @@ export function createAdaptiveVadMonitor(
 ) {
   const calibrationMs = config.calibrationMs ?? DEFAULT_CALIBRATION_MS;
   const silenceMs = config.silenceMs ?? DEFAULT_SILENCE_MS;
+  const minSpeechBurstMs = config.minSpeechBurstMs ?? DEFAULT_MIN_SPEECH_BURST_MS;
   const maxDurationMs = config.maxDurationMs ?? DEFAULT_MAX_TURN_MS;
   const noSpeechTimeoutMs = config.noSpeechTimeoutMs ?? DEFAULT_NO_SPEECH_TIMEOUT_MS;
+  const noisyRoomMode = Boolean(config.noisyRoomMode);
+  const autoStopOnSilence = config.autoStopOnSilence !== false;
 
   const calibrationSamples: number[] = [];
   let calibrated = calibrationMs <= 0;
-  let threshold = computeAdaptiveVadThreshold(0);
+  let threshold = computeAdaptiveVadThreshold(0, noisyRoomMode);
   let hasDetectedSpeech = false;
-  let consecutiveAboveFrames = 0;
+  let speechBurstStartMs: number | null = null;
+  let lastLoudFrameMs: number | null = null;
+  let speechDurationMs = 0;
   let silenceStartedAt: number | null = null;
   let stopped = false;
 
@@ -102,16 +139,25 @@ export function createAdaptiveVadMonitor(
     if (calibrated) return;
     calibrated = true;
     if (calibrationSamples.length === 0) {
-      threshold = computeAdaptiveVadThreshold(0);
+      threshold = computeAdaptiveVadThreshold(0, noisyRoomMode);
       return;
     }
     const sorted = [...calibrationSamples].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    const median =
-      sorted.length % 2 === 1
-        ? sorted[mid]
-        : (sorted[mid - 1] + sorted[mid]) / 2;
-    threshold = computeAdaptiveVadThreshold(median);
+    // In hold-to-talk noisy room mode, use 20th percentile so speaking right after
+    // pressing the button doesn't inflate the room-noise floor, while steady loud
+    // ambient noise still keeps the floor high.
+    let baseline: number;
+    if (noisyRoomMode) {
+      const idx = Math.floor((sorted.length - 1) * 0.2);
+      baseline = sorted[idx];
+    } else {
+      const mid = Math.floor(sorted.length / 2);
+      baseline =
+        sorted.length % 2 === 1
+          ? sorted[mid]
+          : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+    threshold = computeAdaptiveVadThreshold(baseline, noisyRoomMode);
   };
 
   return {
@@ -122,6 +168,7 @@ export function createAdaptiveVadMonitor(
           calibrated,
           threshold,
           hasDetectedSpeech,
+          speechDurationMs,
         };
       }
 
@@ -135,6 +182,7 @@ export function createAdaptiveVadMonitor(
           calibrated: true,
           threshold,
           hasDetectedSpeech,
+          speechDurationMs,
         };
       }
 
@@ -146,28 +194,57 @@ export function createAdaptiveVadMonitor(
             calibrated: false,
             threshold,
             hasDetectedSpeech,
+            speechDurationMs,
           };
         }
         finalizeCalibration();
       }
 
       const isLoudFrame = rms >= threshold;
-      const isClearSpeechPeak = rms >= threshold * 1.35;
 
       if (isLoudFrame) {
-        consecutiveAboveFrames += 1;
-        if (!hasDetectedSpeech && (consecutiveAboveFrames >= 2 || isClearSpeechPeak)) {
+        if (speechBurstStartMs === null) {
+          speechBurstStartMs = nowMs;
+        }
+        lastLoudFrameMs = nowMs;
+        const currentBurstMs = Math.max(0, nowMs - speechBurstStartMs);
+        if (!hasDetectedSpeech && currentBurstMs >= minSpeechBurstMs) {
           hasDetectedSpeech = true;
         }
         if (hasDetectedSpeech) {
+          speechDurationMs = Math.max(speechDurationMs, currentBurstMs);
           silenceStartedAt = null;
         }
       } else {
-        consecutiveAboveFrames = 0;
-        if (hasDetectedSpeech) {
+        if (!hasDetectedSpeech) {
+          // Ignore coughs / clatter / passing words shorter than minSpeechBurstMs (600ms)
+          if (
+            speechBurstStartMs !== null &&
+            lastLoudFrameMs !== null &&
+            nowMs - lastLoudFrameMs > MAX_INTRA_WORD_DIP_MS
+          ) {
+            speechBurstStartMs = null;
+            lastLoudFrameMs = null;
+          }
+          if (
+            autoStopOnSilence &&
+            noSpeechTimeoutMs > 0 &&
+            elapsed - calibrationMs >= noSpeechTimeoutMs
+          ) {
+            stopped = true;
+            return {
+              action: 'stop',
+              reason: 'no_speech',
+              calibrated,
+              threshold,
+              hasDetectedSpeech,
+              speechDurationMs,
+            };
+          }
+        } else {
           if (silenceStartedAt === null) {
             silenceStartedAt = nowMs;
-          } else if (nowMs - silenceStartedAt >= silenceMs) {
+          } else if (autoStopOnSilence && nowMs - silenceStartedAt >= silenceMs) {
             stopped = true;
             return {
               action: 'stop',
@@ -175,20 +252,9 @@ export function createAdaptiveVadMonitor(
               calibrated,
               threshold,
               hasDetectedSpeech,
+              speechDurationMs,
             };
           }
-        } else if (
-          noSpeechTimeoutMs > 0 &&
-          elapsed - calibrationMs >= noSpeechTimeoutMs
-        ) {
-          stopped = true;
-          return {
-            action: 'stop',
-            reason: 'no_speech',
-            calibrated,
-            threshold,
-            hasDetectedSpeech,
-          };
         }
       }
 
@@ -197,6 +263,7 @@ export function createAdaptiveVadMonitor(
         calibrated,
         threshold,
         hasDetectedSpeech,
+        speechDurationMs,
       };
     },
     getState() {
@@ -204,6 +271,7 @@ export function createAdaptiveVadMonitor(
         calibrated,
         threshold,
         hasDetectedSpeech,
+        speechDurationMs,
         stopped,
       };
     },
@@ -266,14 +334,7 @@ export async function startMicRecording(
 
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    stream = await navigator.mediaDevices.getUserMedia(MIC_AUDIO_CONSTRAINTS);
   } catch (err) {
     const domErr = err as { name?: string; message?: string };
     if (
@@ -324,8 +385,11 @@ export async function startMicRecording(
   const vadMonitor = createAdaptiveVadMonitor(Date.now(), {
     calibrationMs: options.calibrationMs ?? DEFAULT_CALIBRATION_MS,
     silenceMs: options.silenceMs ?? DEFAULT_SILENCE_MS,
+    minSpeechBurstMs: options.minSpeechBurstMs ?? DEFAULT_MIN_SPEECH_BURST_MS,
     maxDurationMs,
     noSpeechTimeoutMs: options.noSpeechTimeoutMs ?? DEFAULT_NO_SPEECH_TIMEOUT_MS,
+    noisyRoomMode: Boolean(options.noisyRoomMode),
+    autoStopOnSilence: options.autoStopOnSilence !== false,
   });
 
   const cleanupVad = () => {
@@ -466,5 +530,6 @@ export async function startMicRecording(
       cleanupStream();
     },
     hadSpeech: () => vadMonitor.getState().hasDetectedSpeech,
+    getSpeechDurationMs: () => vadMonitor.getState().speechDurationMs,
   };
 }

@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { ConversationPanel } from './components/ConversationPanel';
 import { CaseCard } from './components/CaseCard';
 import { LetterCard } from './components/LetterCard';
 import { WhereToSubmitCard } from './components/WhereToSubmitCard';
-import { FeedbackLogView } from './components/FeedbackLogView';
 import { SettingsModal } from './components/SettingsModal';
 import { ApplicationsDrawer } from './components/ApplicationsDrawer';
 import { HeroShowcase, StorySections } from './components/ShowcaseSections';
+
+const FeedbackLogView = lazy(() =>
+  import('./components/FeedbackLogView').then((m) => ({
+    default: m.FeedbackLogView,
+  }))
+);
 import {
   AppSettings,
   CaseState,
@@ -20,7 +25,13 @@ import {
   SavedApplication,
 } from './types';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { ActiveRecording, MicStopReason, startMicRecording } from './utils/audio';
+import {
+  ActiveRecording,
+  DEFAULT_MIN_SPEECH_BURST_MS,
+  MIC_AUDIO_CONSTRAINTS,
+  MicStopReason,
+  startMicRecording,
+} from './utils/audio';
 import {
   BrowserSpeechHandle,
   buildDictionaryContext,
@@ -62,7 +73,6 @@ import {
   buildValidatedCaseTurn,
   detectLanguageFromText,
   extractOfflineFieldsFromUtterance,
-  getMissingRequiredFields,
   getOffTopicReply,
   isOffTopicUtterance,
   NormalizedTurnResult,
@@ -115,11 +125,31 @@ import {
   isFeedbackHash,
 } from './utils/feedbackLog';
 import {
+  formatLocalizedDate,
   getLetterLanguageMeta,
   isLanguageCode,
+  localizeDateInLetter,
   resolveDefaultLetterLanguage,
   resolveStateToggleLanguage,
 } from './utils/letterLanguage';
+import {
+  NOISY_ROOM_SUGGESTION_THRESHOLD,
+  VoiceDetailToConfirm,
+  buildLanguageSwitchQuestion,
+  buildLanguageSwitchedReply,
+  buildVoiceConfirmPrompt,
+  countWords,
+  detectLanguageWithConfidence,
+  evaluateLanguageLockTurn,
+  evaluateTranscriptNoise,
+  extractVoiceDetailToConfirm,
+  getHoldToTalkLabel,
+  getNoisyRepeatPrompt,
+  getNoisyRoomSuggestionPrompt,
+  getVoiceRetryDetailPrompt,
+  isVoiceNoiseMismatch,
+  parseVoiceYesNo,
+} from './utils/voiceGuard';
 
 const AI_THINK_TIMEOUT_MS = 25000;
 const HANDS_FREE_INACTIVITY_MS = 5 * 60 * 1000;
@@ -249,6 +279,8 @@ export default function App() {
   const [selectedLanguages, setSelectedLanguages] = useState<LanguageCode[]>([
     'hi',
   ]);
+  const [languageLocked, setLanguageLocked] = useState(false);
+  const [noisyRoomMode, setNoisyRoomMode] = useState(false);
   const [languageSwitchToast, setLanguageSwitchToast] = useState<string | null>(null);
   const [isTranslatingLetter, setIsTranslatingLetter] = useState(false);
   const [manualLetterLang, setManualLetterLang] = useState<LanguageCode | null>(null);
@@ -270,6 +302,15 @@ export default function App() {
   const manualLetterLangRef = useRef<LanguageCode | null>(null);
   const languageToastTimerRef = useRef<number | null>(null);
   const browserUnsupportedLangsRef = useRef<Set<LanguageCode>>(new Set());
+  const languageLockedRef = useRef(false);
+  const noisyRoomModeRef = useRef(false);
+  const otherLangStreakRef = useRef<{ lang: LanguageCode | null; count: number }>({
+    lang: null,
+    count: 0,
+  });
+  const pendingLanguageSwitchRef = useRef<LanguageCode | null>(null);
+  const pendingVoiceConfirmRef = useRef<VoiceDetailToConfirm | null>(null);
+  const consecutiveNoiseTurnsRef = useRef(0);
 
   const userTextsForLetterLang = useMemo(
     () =>
@@ -505,6 +546,12 @@ export default function App() {
     };
   }, [saralMode]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const primaryLang = selectedLanguages[0] || 'hi';
+    document.documentElement.lang = primaryLang;
+  }, [selectedLanguages]);
+
   const resetSaralTurnFlow = useCallback(() => {
     saralPendingQueueRef.current = [];
     saralDeferredQueueRef.current = [];
@@ -709,6 +756,7 @@ export default function App() {
   const scheduleHandsFreeAutoListen = useCallback(() => {
     clearHandsFreeAutoListenTimer();
     if (
+      noisyRoomModeRef.current ||
       !handsFreeEnabledRef.current ||
       handsFreePausedRef.current ||
       isTabHiddenRef.current ||
@@ -723,6 +771,7 @@ export default function App() {
     handsFreeAutoListenTimerRef.current = window.setTimeout(() => {
       handsFreeAutoListenTimerRef.current = null;
       if (
+        noisyRoomModeRef.current ||
         !handsFreeEnabledRef.current ||
         handsFreePausedRef.current ||
         isTabHiddenRef.current ||
@@ -1007,6 +1056,85 @@ export default function App() {
     [speakIfEnabled]
   );
 
+  const handleDiscardedNoiseTurn = useCallback(
+    (pendingVoiceId?: string, speakMismatchPrompt = false) => {
+      const currentLang: LanguageCode = selectedLanguagesRef.current[0] || 'hi';
+      const replyBcp47 =
+        LANGUAGE_OPTIONS_BY_CODE.get(currentLang)?.bcp47 || 'hi-IN';
+
+      if (pendingVoiceId) {
+        setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
+      }
+
+      consecutiveNoiseTurnsRef.current += 1;
+
+      // After 3 noise-only turns in a row, suggest Noisy room mode aloud
+      if (
+        consecutiveNoiseTurnsRef.current >= NOISY_ROOM_SUGGESTION_THRESHOLD &&
+        !noisyRoomModeRef.current
+      ) {
+        consecutiveNoiseTurnsRef.current = 0;
+        const suggestion = getNoisyRoomSuggestionPrompt(currentLang);
+        setFallbackNotice(suggestion);
+        setShowTemplateFallback(false);
+        setStatusText(suggestion);
+        speakIfEnabled(
+          suggestion,
+          replyBcp47,
+          `noisy-room-suggest:${currentLang}`,
+          {
+            forceSpeak: true,
+            autoListenAfter:
+              handsFreeEnabledRef.current && !handsFreePausedRef.current,
+          }
+        );
+        return;
+      }
+
+      if (speakMismatchPrompt) {
+        const repeatPrompt = getNoisyRepeatPrompt(currentLang);
+        const replyId = createId('arzi-noisy');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: replyId,
+            role: 'assistant',
+            text: repeatPrompt,
+            language: replyBcp47,
+            status: 'sent',
+          },
+        ]);
+        setStatusText(repeatPrompt);
+        speakIfEnabled(
+          repeatPrompt,
+          replyBcp47,
+          `noisy-repeat:${currentLang}`,
+          { forceSpeak: true, autoListenAfter: true }
+        );
+        return;
+      }
+
+      // Discarded filler / short burst / empty / low-confidence noise:
+      // never send to Gemini and never mutate petition state or language.
+      if (handsFreeEnabledRef.current && !handsFreePausedRef.current) {
+        consecutiveNoSpeechTurnsRef.current += 1;
+        if (consecutiveNoSpeechTurnsRef.current >= 2) {
+          pauseHandsFreeLoop("Paused, say 'Arzi' or tap to continue");
+          return;
+        }
+        scheduleHandsFreeAutoListen();
+        return;
+      }
+
+      setStatusText(
+        noisyRoomModeRef.current
+          ? getHoldToTalkLabel(currentLang, false)
+          : 'Ready to listen'
+      );
+    },
+    [pauseHandsFreeLoop, scheduleHandsFreeAutoListen, speakIfEnabled]
+  );
+
   const applySaralTurnResult = useCallback(
     (
       normalized: NormalizedTurnResult,
@@ -1130,6 +1258,10 @@ export default function App() {
       todayDate?: string;
     }): Promise<string | null> => {
       const meta = getLetterLanguageMeta(params.targetLang);
+      const localizedTargetDate = formatLocalizedDate(
+        params.todayDate || new Date(),
+        params.targetLang
+      );
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1143,7 +1275,7 @@ export default function App() {
           fields: params.fields || [],
           userMessages: params.userMessages || [],
           docType: params.docType || '',
-          todayDate: params.todayDate || formatIndianDate(new Date()),
+          todayDate: localizedTargetDate,
         }),
       });
       const data = await res.json();
@@ -1152,7 +1284,11 @@ export default function App() {
         typeof data?.letter === 'string' &&
         data.letter.trim().length > 20
       ) {
-        return data.letter.trim();
+        return localizeDateInLetter(
+          data.letter.trim(),
+          params.targetLang,
+          params.todayDate || new Date()
+        );
       }
       return null;
     },
@@ -1253,7 +1389,7 @@ export default function App() {
             targetLetterScript: preTurnLetterMeta.scriptName,
             selectedLanguages: activeLanguages,
             saralMode: saralModeRef.current,
-            todayDate,
+            todayDate: formatLocalizedDate(new Date(), preTurnLetterLang),
             currentCase: currentCaseState,
             routingGuidance,
             messages: conversationPayload,
@@ -1283,17 +1419,31 @@ export default function App() {
         throw new Error('think_incomplete');
       }
 
-      const detectedFromUser = detectLanguageFromText(userMessage.text);
-      const aiLangCode = bcp47ToLanguageCode(
-        typeof data.reply_language === 'string' ? data.reply_language : null
-      );
-      const resolvedLangCode = detectedFromUser || aiLangCode;
-      const effectiveLanguages: LanguageCode[] = resolvedLangCode
-        ? [resolvedLangCode]
-        : activeLanguages;
-      if (resolvedLangCode && resolvedLangCode !== activeLanguages[0]) {
-        setSelectedLanguages([resolvedLangCode]);
-        showLanguageToast(resolvedLangCode);
+      // Respect Language Lock: never silently switch languages when locked,
+      // and never run language detection on messages shorter than 4 words.
+      let effectiveLanguages: LanguageCode[] = activeLanguages;
+      if (!languageLockedRef.current && countWords(userMessage.text) >= 4) {
+        const detectedObj = detectLanguageWithConfidence(userMessage.text);
+        const aiLangCode = bcp47ToLanguageCode(
+          typeof data.reply_language === 'string' ? data.reply_language : null
+        );
+        const resolvedLangCode = detectedObj?.lang || aiLangCode;
+        if (resolvedLangCode) {
+          effectiveLanguages = [resolvedLangCode];
+          if (resolvedLangCode !== activeLanguages[0]) {
+            setSelectedLanguages([resolvedLangCode]);
+            showLanguageToast(resolvedLangCode);
+          }
+          if (
+            detectedObj &&
+            detectedObj.wordCount >= 6 &&
+            detectedObj.confidence === 'high'
+          ) {
+            languageLockedRef.current = true;
+            setLanguageLocked(true);
+            otherLangStreakRef.current = { lang: null, count: 0 };
+          }
+        }
       }
 
       const aiLetter = typeof data.letter === 'string' ? data.letter.trim() : '';
@@ -1345,6 +1495,7 @@ export default function App() {
         todayDate,
         userMessages: priorUserTexts,
         preserveAuthority,
+        letterLanguage: preTurnLetterLang,
         aiResult: {
           doc_type: data.doc_type as DocType | undefined,
           authority:
@@ -1400,7 +1551,7 @@ export default function App() {
             fields: baseUpdatedCase.fields,
             userMessages: allUserTextsForLang,
             docType: baseUpdatedCase.doc_type,
-            todayDate,
+            todayDate: formatLocalizedDate(new Date(), postTurnLetterLang),
           });
           if (translated) {
             finalLetter = translated;
@@ -1413,6 +1564,10 @@ export default function App() {
             isOfflineEnglishFallback = true;
           }
         }
+      }
+
+      if (finalLetter.trim()) {
+        finalLetter = localizeDateInLetter(finalLetter, finalLetterLang, new Date());
       }
 
       const updatedCase: CaseState = {
@@ -1496,18 +1651,157 @@ export default function App() {
     async (
       spokenText: string,
       existingOptimisticUserId?: string,
-      inputSource: 'voice' | 'text' = 'text'
+      inputSource: 'voice' | 'text' = 'text',
+      voiceMeta?: {
+        confidence?: number | null;
+        durationMs?: number | null;
+        confirmed?: boolean;
+      }
     ) => {
       const cleanText = spokenText.trim();
       if (!cleanText) {
-        respondPoliteOffTopic(
-          selectedLanguages[0] || 'hi',
-          true,
-          undefined,
-          existingOptimisticUserId,
-          inputSource
-        );
+        if (inputSource === 'voice') {
+          handleDiscardedNoiseTurn(existingOptimisticUserId, false);
+        } else {
+          respondPoliteOffTopic(
+            selectedLanguages[0] || 'hi',
+            true,
+            undefined,
+            existingOptimisticUserId,
+            inputSource
+          );
+        }
         return;
+      }
+
+      // 1. Handle pending language switch confirmation ("Should I switch to Tamil?")
+      if (pendingLanguageSwitchRef.current) {
+        const proposedLang = pendingLanguageSwitchRef.current;
+        const yn = parseVoiceYesNo(cleanText);
+        if (yn) {
+          pendingLanguageSwitchRef.current = null;
+          otherLangStreakRef.current = { lang: null, count: 0 };
+          consecutiveNoiseTurnsRef.current = 0;
+          const userMsgId = existingOptimisticUserId || createId('user-lang-yn');
+          const replyMsgId = createId('arzi-lang-yn');
+          if (yn === 'yes') {
+            setSelectedLanguages([proposedLang]);
+            languageLockedRef.current = true;
+            setLanguageLocked(true);
+            showLanguageToast(proposedLang);
+            const replyText = buildLanguageSwitchedReply(proposedLang);
+            const replyBcp47 =
+              LANGUAGE_OPTIONS_BY_CODE.get(proposedLang)?.bcp47 || 'en-IN';
+            setMessages((prev) => {
+              const withoutOld = prev.filter((m) => m.id !== userMsgId);
+              return [
+                ...withoutOld,
+                {
+                  id: userMsgId,
+                  role: 'user',
+                  text: cleanText,
+                  status: 'sent',
+                  inputSource,
+                },
+                {
+                  id: replyMsgId,
+                  role: 'assistant',
+                  text: replyText,
+                  language: replyBcp47,
+                  status: 'sent',
+                },
+              ];
+            });
+            setStatusText('Ready to listen');
+            speakIfEnabled(replyText, replyBcp47, replyMsgId);
+            return;
+          }
+          // User said "no" -> keep current locked language
+          const keepLang: LanguageCode = selectedLanguages[0] || 'hi';
+          const keepBcp47 =
+            LANGUAGE_OPTIONS_BY_CODE.get(keepLang)?.bcp47 || 'hi-IN';
+          const keepReply = buildLanguageSwitchedReply(keepLang);
+          setMessages((prev) => {
+            const withoutOld = prev.filter((m) => m.id !== userMsgId);
+            return [
+              ...withoutOld,
+              {
+                id: userMsgId,
+                role: 'user',
+                text: cleanText,
+                status: 'sent',
+                inputSource,
+              },
+              {
+                id: replyMsgId,
+                role: 'assistant',
+                text: keepReply,
+                language: keepBcp47,
+                status: 'sent',
+              },
+            ];
+          });
+          setStatusText('Ready to listen');
+          speakIfEnabled(keepReply, keepBcp47, replyMsgId);
+          return;
+        }
+        // User answered with something else instead of yes/no -> clear pending switch prompt and continue
+        pendingLanguageSwitchRef.current = null;
+      }
+
+      // 2. Handle pending voice repeat-back confirmation ("I heard ration card number ..., is that right?")
+      if (pendingVoiceConfirmRef.current && !voiceMeta?.confirmed) {
+        const pendingDetail = pendingVoiceConfirmRef.current;
+        const yn = parseVoiceYesNo(cleanText);
+        if (yn) {
+          pendingVoiceConfirmRef.current = null;
+          consecutiveNoiseTurnsRef.current = 0;
+          if (yn === 'yes') {
+            if (existingOptimisticUserId) {
+              setMessages((prev) =>
+                prev.filter((m) => m.id !== existingOptimisticUserId)
+              );
+            }
+            await handleUserUtterance(
+              pendingDetail.originalTranscript,
+              undefined,
+              'voice',
+              { confirmed: true }
+            );
+            return;
+          }
+          const currentLang: LanguageCode = selectedLanguages[0] || 'hi';
+          const replyBcp47 =
+            LANGUAGE_OPTIONS_BY_CODE.get(currentLang)?.bcp47 || 'hi-IN';
+          const retryText = getVoiceRetryDetailPrompt(pendingDetail, currentLang);
+          const userMsgId = existingOptimisticUserId || createId('user-confirm-no');
+          const replyMsgId = createId('arzi-confirm-retry');
+          setMessages((prev) => {
+            const withoutOld = prev.filter((m) => m.id !== userMsgId);
+            return [
+              ...withoutOld,
+              {
+                id: userMsgId,
+                role: 'user',
+                text: cleanText,
+                status: 'sent',
+                inputSource,
+              },
+              {
+                id: replyMsgId,
+                role: 'assistant',
+                text: retryText,
+                language: replyBcp47,
+                status: 'sent',
+              },
+            ];
+          });
+          setStatusText('Ready to listen');
+          speakIfEnabled(retryText, replyBcp47, replyMsgId);
+          return;
+        }
+        // User spoke a fresh correction directly -> clear pending detail and process new text
+        pendingVoiceConfirmRef.current = null;
       }
 
       // Handle Saral mode yes/no confirmations BEFORE language switching and off-topic checks
@@ -1806,15 +2100,104 @@ export default function App() {
         return;
       }
 
-      // Detect spoken/typed language and switch the selected language button automatically if different
-      const detectedLang = detectLanguageFromText(cleanText);
-      const activeLanguages: LanguageCode[] =
-        detectedLang && detectedLang !== selectedLanguages[0]
-          ? [detectedLang]
-          : selectedLanguages;
-      if (detectedLang && detectedLang !== selectedLanguages[0]) {
-        setSelectedLanguages([detectedLang]);
-        showLanguageToast(detectedLang);
+      // Language Lock evaluation:
+      // - Never runs language detection on < 4 words.
+      // - Locks on first real message (6+ words, high confidence) or manual chip pick.
+      // - Explicit switch ("switch to Tamil", "Tamil mein bolo") switches & locks immediately.
+      // - When locked, only asks "Should I switch to Tamil?" after 2 consecutive 6+ word high-confidence turns.
+      const langDecision = evaluateLanguageLockTurn(
+        {
+          currentLang: selectedLanguages[0] || 'hi',
+          locked: languageLockedRef.current,
+          otherLangStreakLang: otherLangStreakRef.current.lang,
+          otherLangStreakCount: otherLangStreakRef.current.count,
+        },
+        cleanText
+      );
+      otherLangStreakRef.current = {
+        lang: langDecision.nextState.otherLangStreakLang,
+        count: langDecision.nextState.otherLangStreakCount,
+      };
+      if (langDecision.nextState.locked !== languageLockedRef.current) {
+        languageLockedRef.current = langDecision.nextState.locked;
+        setLanguageLocked(langDecision.nextState.locked);
+      }
+
+      if (langDecision.action === 'switch_explicit') {
+        consecutiveNoiseTurnsRef.current = 0;
+        setSelectedLanguages([langDecision.targetLang]);
+        showLanguageToast(langDecision.targetLang);
+        const switchedText = buildLanguageSwitchedReply(langDecision.targetLang);
+        const switchedBcp47 =
+          LANGUAGE_OPTIONS_BY_CODE.get(langDecision.targetLang)?.bcp47 || 'en-IN';
+        const userMsgId = existingOptimisticUserId || createId('user-lang-switch');
+        const replyMsgId = createId('arzi-lang-switch');
+        setMessages((prev) => {
+          const withoutOld = prev.filter((m) => m.id !== userMsgId);
+          return [
+            ...withoutOld,
+            {
+              id: userMsgId,
+              role: 'user',
+              text: cleanText,
+              status: 'sent',
+              inputSource,
+            },
+            {
+              id: replyMsgId,
+              role: 'assistant',
+              text: switchedText,
+              language: switchedBcp47,
+              status: 'sent',
+            },
+          ];
+        });
+        setStatusText('Ready to listen');
+        speakIfEnabled(switchedText, switchedBcp47, replyMsgId);
+        return;
+      }
+
+      if (langDecision.action === 'ask_switch' && langDecision.proposedLang) {
+        consecutiveNoiseTurnsRef.current = 0;
+        pendingLanguageSwitchRef.current = langDecision.proposedLang;
+        const askLang = langDecision.targetLang;
+        const askText = buildLanguageSwitchQuestion(
+          langDecision.proposedLang,
+          askLang
+        );
+        const askBcp47 =
+          LANGUAGE_OPTIONS_BY_CODE.get(askLang)?.bcp47 || 'en-IN';
+        const userMsgId = existingOptimisticUserId || createId('user-lang-ask');
+        const replyMsgId = createId('arzi-lang-ask');
+        setMessages((prev) => {
+          const withoutOld = prev.filter((m) => m.id !== userMsgId);
+          return [
+            ...withoutOld,
+            {
+              id: userMsgId,
+              role: 'user',
+              text: cleanText,
+              status: 'sent',
+              inputSource,
+            },
+            {
+              id: replyMsgId,
+              role: 'assistant',
+              text: askText,
+              language: askBcp47,
+              status: 'sent',
+            },
+          ];
+        });
+        setStatusText('Ready to listen');
+        speakIfEnabled(askText, askBcp47, replyMsgId);
+        return;
+      }
+
+      const activeLanguages: LanguageCode[] = [langDecision.targetLang];
+      if (langDecision.targetLang !== selectedLanguages[0]) {
+        setSelectedLanguages([langDecision.targetLang]);
+        showLanguageToast(langDecision.targetLang);
       }
 
       // Voice commands when the letter is ready (English & Hindi, whether hands-free is on or off)
@@ -2018,7 +2401,22 @@ export default function App() {
         }
       }
 
-      // Politely redirect non-civic requests (e.g. "tell me a joke") or silence aloud
+      // On voice input: if random off-topic chatter doesn't match the conversation,
+      // say "Sorry, it's noisy here, please say that again" instead of acting on it.
+      if (
+        inputSource === 'voice' &&
+        !voiceMeta?.confirmed &&
+        isVoiceNoiseMismatch(
+          cleanText,
+          Boolean(caseState),
+          caseState?.missing?.[0] || null
+        )
+      ) {
+        handleDiscardedNoiseTurn(existingOptimisticUserId, true);
+        return;
+      }
+
+      // Politely redirect non-civic text requests (e.g. "tell me a joke")
       if (isOffTopicUtterance(cleanText, Boolean(caseState))) {
         respondPoliteOffTopic(
           activeLanguages[0] || 'hi',
@@ -2028,6 +2426,60 @@ export default function App() {
           inputSource
         );
         return;
+      }
+
+      // Valid non-noise speech resets consecutive noise counter
+      consecutiveNoiseTurnsRef.current = 0;
+
+      // Confirm when unsure (borderline confidence) OR when voice contains a key detail
+      // (name, ID number, PIN code, place) before committing to the petition or Gemini.
+      if (
+        inputSource === 'voice' &&
+        !voiceMeta?.confirmed &&
+        !saralModeRef.current
+      ) {
+        const detailToConfirm = extractVoiceDetailToConfirm({
+          text: cleanText,
+          confidence: voiceMeta?.confidence ?? null,
+          noisyRoomMode: noisyRoomModeRef.current,
+          currentlyAskedField: caseState?.missing?.[0] || null,
+        });
+        if (detailToConfirm) {
+          pendingVoiceConfirmRef.current = detailToConfirm;
+          const confirmLang = activeLanguages[0] || 'hi';
+          const confirmBcp47 =
+            LANGUAGE_OPTIONS_BY_CODE.get(confirmLang)?.bcp47 || 'hi-IN';
+          const confirmPrompt = buildVoiceConfirmPrompt(
+            detailToConfirm,
+            confirmLang
+          );
+          const userMsgId =
+            existingOptimisticUserId || createId('user-voice-confirm');
+          const replyMsgId = createId('arzi-voice-confirm');
+          setMessages((prev) => {
+            const withoutOld = prev.filter((m) => m.id !== userMsgId);
+            return [
+              ...withoutOld,
+              {
+                id: userMsgId,
+                role: 'user',
+                text: cleanText,
+                status: 'sent',
+                inputSource,
+              },
+              {
+                id: replyMsgId,
+                role: 'assistant',
+                text: confirmPrompt,
+                language: confirmBcp47,
+                status: 'sent',
+              },
+            ];
+          });
+          setStatusText('Ready to listen');
+          speakIfEnabled(confirmPrompt, confirmBcp47, replyMsgId);
+          return;
+        }
       }
 
       lastUserStatementRef.current = cleanText;
@@ -2422,6 +2874,7 @@ export default function App() {
       selectedLanguages,
       settings.letterLanguage,
       speakIfEnabled,
+      handleDiscardedNoiseTurn,
       startEffortIfNeeded,
       translateLetterWithGemini,
       userTextsForLetterLang,
@@ -2443,6 +2896,31 @@ export default function App() {
         setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
       }
 
+      consecutiveNoiseTurnsRef.current += 1;
+      if (
+        consecutiveNoiseTurnsRef.current >= NOISY_ROOM_SUGGESTION_THRESHOLD &&
+        !noisyRoomModeRef.current
+      ) {
+        consecutiveNoiseTurnsRef.current = 0;
+        const replyBcp47 =
+          LANGUAGE_OPTIONS_BY_CODE.get(currentLang)?.bcp47 || 'hi-IN';
+        const suggestion = getNoisyRoomSuggestionPrompt(currentLang);
+        setFallbackNotice(suggestion);
+        setShowTemplateFallback(false);
+        setStatusText(suggestion);
+        speakIfEnabled(
+          suggestion,
+          replyBcp47,
+          `noisy-room-suggest:${currentLang}`,
+          {
+            forceSpeak: true,
+            autoListenAfter:
+              handsFreeEnabledRef.current && !handsFreePausedRef.current,
+          }
+        );
+        return;
+      }
+
       if (handsFreeEnabledRef.current && !handsFreePausedRef.current) {
         consecutiveNoSpeechTurnsRef.current += 1;
         if (consecutiveNoSpeechTurnsRef.current >= 2) {
@@ -2456,7 +2934,7 @@ export default function App() {
 
       respondPoliteOffTopic(currentLang, true, undefined, undefined, 'voice');
     },
-    [pauseHandsFreeLoop, respondPoliteOffTopic]
+    [pauseHandsFreeLoop, respondPoliteOffTopic, speakIfEnabled]
   );
 
   const finalizeMicCapture = useCallback(
@@ -2488,6 +2966,14 @@ export default function App() {
         return;
       }
 
+      // Discard pure background noise or short bursts (< 600ms) before hitting Gemini
+      if (activeAudioRec && !activeAudioRec.hadSpeech()) {
+        activeAudioRec.cancel();
+        isFinalizingMicRef.current = false;
+        handleDiscardedNoiseTurn(undefined, false);
+        return;
+      }
+
       isBusyRef.current = true;
       setIsBusy(true);
       setStatusText(getMicStateLabel(primaryLang, 'thinking'));
@@ -2506,20 +2992,24 @@ export default function App() {
 
       try {
         let transcript = '';
+        let recognitionConfidence: number | null = null;
+        let speechDurationMs = 0;
+
         if (activeBrowserRec) {
           if (reason === 'manual') {
             activeBrowserRec.stop();
           }
           transcript = await activeBrowserRec.resultPromise;
+          const meta = activeBrowserRec.getMeta();
+          recognitionConfidence = meta.confidence;
+          speechDurationMs = meta.durationMs;
         } else if (activeAudioRec) {
+          speechDurationMs = activeAudioRec.getSpeechDurationMs();
           const wavBase64 = await activeAudioRec.stop();
           transcript = await transcribeRecordedAudio(wavBase64);
         }
 
         if (transcript && transcript.trim()) {
-          consecutiveNoSpeechTurnsRef.current = 0;
-          resetHandsFreeInactivityTimer();
-
           // Pause Conversation mode when user says stop / ruko / nillu / niruthu
           if (
             handsFreeEnabledRef.current &&
@@ -2532,9 +3022,42 @@ export default function App() {
             return;
           }
 
+          // Discard empty, <2-word, filler ("hmm", "ah"), short-burst, or low-confidence noise
+          const noiseDecision = evaluateTranscriptNoise({
+            text: transcript,
+            confidence: recognitionConfidence,
+            durationMs: speechDurationMs,
+            noisyRoomMode: noisyRoomModeRef.current,
+            awaitingConfirmation: Boolean(
+              pendingVoiceConfirmRef.current ||
+                pendingLanguageSwitchRef.current ||
+                saralPendingQueueRef.current.length > 0 ||
+                saralAwaitingWhatsAppRef.current
+            ),
+            allowReadyCommands: Boolean(caseState?.ready),
+            allowStopCommands: handsFreeEnabledRef.current,
+            expectingSingleFieldAnswer: Boolean(
+              caseState && !caseState.ready && caseState.missing.length > 0
+            ),
+          });
+
+          if (!noiseDecision.accepted) {
+            isBusyRef.current = false;
+            setIsBusy(false);
+            handleDiscardedNoiseTurn(pendingVoiceId, false);
+            return;
+          }
+
+          consecutiveNoSpeechTurnsRef.current = 0;
+          resetHandsFreeInactivityTimer();
+
           isBusyRef.current = false;
           setIsBusy(false);
-          await handleUserUtterance(transcript, pendingVoiceId, 'voice');
+          await handleUserUtterance(transcript, pendingVoiceId, 'voice', {
+            confidence: recognitionConfidence,
+            durationMs: speechDurationMs,
+            confirmed: false,
+          });
         } else {
           isBusyRef.current = false;
           setIsBusy(false);
@@ -2603,6 +3126,8 @@ export default function App() {
       }
     },
     [
+      caseState,
+      handleDiscardedNoiseTurn,
       handleNoSpeechTurn,
       handleUserUtterance,
       hasGemini,
@@ -2634,6 +3159,7 @@ export default function App() {
 
     const activeLangs = selectedLanguagesRef.current;
     const primaryLang: LanguageCode = activeLangs[0] || 'hi';
+    const isNoisyRoom = noisyRoomModeRef.current;
     const forceGeminiForLang =
       requiresGeminiSpeechInput(primaryLang) ||
       browserUnsupportedLangsRef.current.has(primaryLang);
@@ -2660,6 +3186,7 @@ export default function App() {
           silenceMs: 1500,
           maxDurationMs: 30_000,
           noSpeechTimeoutMs,
+          holdToTalk: isNoisyRoom,
           onAutoEnd: (reason) => {
             if (activeRecordingTokenRef.current !== token) return;
             void finalizeMicCaptureRef.current(
@@ -2677,8 +3204,11 @@ export default function App() {
         const handle = await startMicRecording({
           silenceMs: 1500,
           calibrationMs: 500,
+          minSpeechBurstMs: DEFAULT_MIN_SPEECH_BURST_MS,
           maxDurationMs: 30_000,
           noSpeechTimeoutMs,
+          noisyRoomMode: isNoisyRoom,
+          autoStopOnSilence: !isNoisyRoom,
           onAutoStop: (reason) => {
             if (activeRecordingTokenRef.current !== token) return;
             void finalizeMicCaptureRef.current(reason, token);
@@ -2692,7 +3222,11 @@ export default function App() {
       }
       isRecordingRef.current = true;
       setIsRecording(true);
-      setStatusText(getMicStateLabel(primaryLang, 'listening'));
+      setStatusText(
+        isNoisyRoom
+          ? getHoldToTalkLabel(primaryLang, true)
+          : getMicStateLabel(primaryLang, 'listening')
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (handsFreeEnabledRef.current) {
@@ -2720,7 +3254,32 @@ export default function App() {
     switchToTypingFallback,
   ]);
 
+  const handleHoldMicStart = useCallback(async () => {
+    if (!noisyRoomModeRef.current || isBusyRef.current || isRecordingRef.current) {
+      return;
+    }
+    stopSpeaking();
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    await startMicListening();
+  }, [startMicListening]);
+
+  const handleHoldMicEnd = useCallback(async () => {
+    if (!noisyRoomModeRef.current) return;
+    if (isRecordingRef.current) {
+      await finalizeMicCapture('manual');
+    } else {
+      // Released before getUserMedia resolved -> cancel any pending startup
+      activeRecordingTokenRef.current += 1;
+    }
+  }, [finalizeMicCapture]);
+
   const handleToggleMic = useCallback(async () => {
+    // Noisy room mode uses hold-to-talk rather than tap toggle
+    if (noisyRoomModeRef.current) {
+      return;
+    }
+
     // Conversation mode (hands-free ON): tapping mic pauses active loop, or resumes if paused
     if (handsFreeEnabledRef.current) {
       if (!handsFreePausedRef.current) {
@@ -3098,6 +3657,7 @@ export default function App() {
 
   const handleToggleHandsFree = useCallback(async () => {
     if (!isHandsFreeSupported) return;
+    if (noisyRoomModeRef.current && !handsFreeEnabledRef.current) return;
 
     // Turning Hands-free OFF immediately stops listening and returns to Tap mode
     if (handsFreeEnabledRef.current) {
@@ -3120,7 +3680,9 @@ export default function App() {
 
     if (navigator.mediaDevices?.getUserMedia) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia(
+          MIC_AUDIO_CONSTRAINTS
+        );
         stream.getTracks().forEach((track) => track.stop());
       } catch {
         switchToTypingFallback(
@@ -3166,6 +3728,39 @@ export default function App() {
     switchToTypingFallback,
   ]);
 
+  const handleToggleNoisyRoom = useCallback(() => {
+    const next = !noisyRoomModeRef.current;
+    noisyRoomModeRef.current = next;
+    setNoisyRoomMode(next);
+    consecutiveNoiseTurnsRef.current = 0;
+    setFallbackNotice(null);
+    setShowTemplateFallback(false);
+
+    const primaryLang: LanguageCode = selectedLanguagesRef.current[0] || 'hi';
+    if (next) {
+      // Turning Noisy room ON disables hands-free auto-listening and switches to hold-to-talk
+      handsFreeEnabledRef.current = false;
+      handsFreePausedRef.current = false;
+      handsFreeAwaitingReadyChoiceRef.current = false;
+      consecutiveNoSpeechTurnsRef.current = 0;
+      clearHandsFreeAutoListenTimer();
+      clearHandsFreeInactivityTimer();
+      stopWakeListener();
+      cancelActiveMicCapture();
+      setHandsFreeEnabled(false);
+      setHandsFreePaused(false);
+      setStatusText(getHoldToTalkLabel(primaryLang, false));
+    } else {
+      cancelActiveMicCapture();
+      setStatusText('Ready to listen');
+    }
+  }, [
+    cancelActiveMicCapture,
+    clearHandsFreeAutoListenTimer,
+    clearHandsFreeInactivityTimer,
+    stopWakeListener,
+  ]);
+
   const handleToggleLanguage = (code: LanguageCode) => {
     if (languageToastTimerRef.current !== null) {
       window.clearTimeout(languageToastTimerRef.current);
@@ -3173,6 +3768,18 @@ export default function App() {
     }
     setLanguageSwitchToast(null);
     setSelectedLanguages([code]);
+    // Picking a language explicitly locks it for the petition
+    languageLockedRef.current = true;
+    setLanguageLocked(true);
+    otherLangStreakRef.current = { lang: null, count: 0 };
+    pendingLanguageSwitchRef.current = null;
+  };
+
+  const handleUnlockLanguage = () => {
+    languageLockedRef.current = false;
+    setLanguageLocked(false);
+    otherLangStreakRef.current = { lang: null, count: 0 };
+    pendingLanguageSwitchRef.current = null;
   };
 
   const handleToggleSaralMode = useCallback(() => {
@@ -3197,6 +3804,12 @@ export default function App() {
     lastUserStatementRef.current = '';
     manualLetterLangRef.current = null;
     setManualLetterLang(null);
+    languageLockedRef.current = false;
+    setLanguageLocked(false);
+    otherLangStreakRef.current = { lang: null, count: 0 };
+    pendingLanguageSwitchRef.current = null;
+    pendingVoiceConfirmRef.current = null;
+    consecutiveNoiseTurnsRef.current = 0;
     handsFreeAwaitingReadyChoiceRef.current = false;
     consecutiveNoSpeechTurnsRef.current = 0;
     cancelActiveMicCapture();
@@ -3218,7 +3831,11 @@ export default function App() {
     setFallbackNotice(null);
     setShowTemplateFallback(false);
     setResetSignal((n) => n + 1);
-    setStatusText('Ready to listen');
+    setStatusText(
+      noisyRoomModeRef.current
+        ? getHoldToTalkLabel(selectedLanguagesRef.current[0] || 'hi', false)
+        : 'Ready to listen'
+    );
   };
 
   const handleRunDemo = () => {
@@ -3462,7 +4079,7 @@ export default function App() {
           fields: caseState.fields,
           userMessages: userTextsForLetterLang,
           docType: caseState.doc_type,
-          todayDate: formatIndianDate(new Date()),
+          todayDate: formatLocalizedDate(new Date(), targetLang),
         });
         if (translated) {
           lastCommittedLetterRef.current = translated;
@@ -3838,11 +4455,30 @@ export default function App() {
   }, []);
 
   if (showFeedbackLog) {
-    return <FeedbackLogView onBack={handleCloseFeedbackLog} />;
+    return (
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            className="flex min-h-screen items-center justify-center bg-[#f6f1e7] text-sm font-semibold text-[#1d2a4d]"
+          >
+            Loading feedback log…
+          </div>
+        }
+      >
+        <FeedbackLogView onBack={handleCloseFeedbackLog} />
+      </Suspense>
+    );
   }
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-hidden">
+      <a
+        href="#main-content"
+        className="no-print sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-xl focus:bg-[#1d2a4d] focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <Header
         activeEngineLabel={activeEngineLabel}
         isDemoRunning={isDemoRunning}
@@ -3857,7 +4493,11 @@ export default function App() {
         }}
       />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6"
+      >
         <HeroShowcase
           onStartSpeaking={scrollToWorkspace}
           onRunDemo={handleRunDemo}
@@ -3875,6 +4515,8 @@ export default function App() {
             <ConversationPanel
               selectedLanguages={selectedLanguages}
               onToggleLanguage={handleToggleLanguage}
+              languageLocked={languageLocked}
+              onUnlockLanguage={handleUnlockLanguage}
               languageSwitchToast={languageSwitchToast}
               messages={messages}
               isRecording={isRecording}
@@ -3884,6 +4526,12 @@ export default function App() {
               fallbackNotice={fallbackNotice}
               showTemplateFallback={showTemplateFallback}
               onToggleMic={handleToggleMic}
+              onHoldMicStart={() => {
+                void handleHoldMicStart();
+              }}
+              onHoldMicEnd={() => {
+                void handleHoldMicEnd();
+              }}
               onSendText={(text) => {
                 void handleUserUtterance(text, undefined, 'text');
               }}
@@ -3908,6 +4556,8 @@ export default function App() {
                 void handleToggleHandsFree();
               }}
               onResumeHandsFree={handleResumeHandsFree}
+              noisyRoomMode={noisyRoomMode}
+              onToggleNoisyRoom={handleToggleNoisyRoom}
               saralMode={saralMode}
               onToggleSaralMode={handleToggleSaralMode}
             />

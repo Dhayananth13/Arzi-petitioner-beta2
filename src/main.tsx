@@ -1,14 +1,38 @@
+import { Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { SelfTestRunner } from './components/SelfTestRunner.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+
+const SelfTestRunner = lazy(() =>
+  import('./components/SelfTestRunner.tsx').then((m) => ({
+    default: m.SelfTestRunner,
+  }))
+);
 
 const isSelfTest =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('selftest') === '1';
 
 createRoot(document.getElementById('root')!).render(
-  isSelfTest ? <SelfTestRunner /> : <App />
+  <ErrorBoundary>
+    {isSelfTest ? (
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            className="flex min-h-screen items-center justify-center bg-[#f6f1e7] text-sm font-semibold text-[#1d2a4d]"
+          >
+            Loading self-test suite…
+          </div>
+        }
+      >
+        <SelfTestRunner />
+      </Suspense>
+    ) : (
+      <App />
+    )}
+  </ErrorBoundary>
 );
 
 if (

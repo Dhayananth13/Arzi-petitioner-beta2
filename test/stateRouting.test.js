@@ -206,10 +206,10 @@ test('4. Unconfigured states fall back to generic routing and trigger the CSC ve
 });
 
 test('5. Missing taluk/block triggers a voice follow-up question and populates the addressed letter once answered', () => {
-  // User gives name, district (Madurai, Tamil Nadu), survey no., and land issue — but NO taluk yet
+  // User gives name, village, district (Madurai, Tamil Nadu), PIN, survey no., and land issue — but NO taluk yet
   const turn1 = caseEngine.buildValidatedCaseTurn({
     latestUserUtterance:
-      'My name is Karthik from Madurai district, Tamil Nadu. My land survey number 55/2 patta transfer is pending for 3 months.',
+      'My name is Karthik from Keelavalavu village, Madurai district, Tamil Nadu, PIN 625106. My land survey number 55/2 patta transfer is pending for 3 months.',
     priorCase: null,
     selectedLanguages: ['en'],
     todayDate: '12 December 2026',
@@ -235,7 +235,7 @@ test('5. Missing taluk/block triggers a voice follow-up question and populates t
     selectedLanguages: ['en'],
     todayDate: '12 December 2026',
     userMessages: [
-      'My name is Karthik from Madurai district, Tamil Nadu. My land survey number 55/2 patta transfer is pending for 3 months.',
+      'My name is Karthik from Keelavalavu village, Madurai district, Tamil Nadu, PIN 625106. My land survey number 55/2 patta transfer is pending for 3 months.',
     ],
     forceTemplate: true,
   });

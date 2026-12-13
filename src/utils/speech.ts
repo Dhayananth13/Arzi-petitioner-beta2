@@ -382,6 +382,7 @@ export function speakWithGemini({
 
 interface BrowserRecognitionResultItem {
   transcript: string;
+  confidence?: number;
 }
 
 interface BrowserRecognitionEventLike {
@@ -411,13 +412,21 @@ export interface BrowserSpeechOptions {
   maxDurationMs?: number;
   /** Timeout in ms if no speech is detected at all (default 7000ms). */
   noSpeechTimeoutMs?: number;
+  /** When true (Noisy room hold-to-talk), disables silence auto-stop until user releases button. */
+  holdToTalk?: boolean;
   /** Optional callback fired when recognition ends automatically (silence, onend, max_duration, no_speech). */
   onAutoEnd?: (reason: 'silence' | 'max_duration' | 'no_speech' | 'end') => void;
+}
+
+export interface BrowserSpeechMeta {
+  confidence: number | null;
+  durationMs: number;
 }
 
 export interface BrowserSpeechHandle {
   stop: () => void;
   cancel: () => void;
+  getMeta: () => BrowserSpeechMeta;
   resultPromise: Promise<string>;
 }
 
@@ -444,6 +453,7 @@ export function runBrowserSpeechRecognition(
     return {
       stop: () => undefined,
       cancel: () => undefined,
+      getMeta: () => ({ confidence: null, durationMs: 0 }),
       resultPromise: Promise.reject(
         new Error('Browser speech recognition not supported')
       ),
@@ -453,6 +463,7 @@ export function runBrowserSpeechRecognition(
   const silenceMs = options.silenceMs ?? 1500;
   const maxDurationMs = options.maxDurationMs ?? 30_000;
   const noSpeechTimeoutMs = options.noSpeechTimeoutMs ?? 7000;
+  const holdToTalk = Boolean(options.holdToTalk);
 
   const recognition = new Ctor();
   const primaryLang =
@@ -469,6 +480,9 @@ export function runBrowserSpeechRecognition(
   let cancelled = false;
   let manualStopped = false;
   let stopReason: 'silence' | 'max_duration' | 'no_speech' | 'end' | null = null;
+  let speechStartedAt: number | null = null;
+  let lastSpeechAt: number | null = null;
+  let latestConfidence: number | null = null;
 
   let silenceTimer: number | null = null;
   let maxTimer: number | null = null;
@@ -501,6 +515,7 @@ export function runBrowserSpeechRecognition(
   };
 
   const armSilenceTimer = (delayMs: number) => {
+    if (holdToTalk) return;
     if (silenceTimer !== null) {
       window.clearTimeout(silenceTimer);
     }
@@ -530,6 +545,11 @@ export function runBrowserSpeechRecognition(
 
     recognition.onspeechstart = () => {
       hasSpeech = true;
+      const now = Date.now();
+      if (speechStartedAt === null) {
+        speechStartedAt = now;
+      }
+      lastSpeechAt = now;
       if (noSpeechTimer !== null) {
         window.clearTimeout(noSpeechTimer);
         noSpeechTimer = null;
@@ -538,6 +558,10 @@ export function runBrowserSpeechRecognition(
 
     recognition.onspeechend = () => {
       if (settled || cancelled) return;
+      if (speechStartedAt !== null) {
+        lastSpeechAt = Date.now();
+      }
+      if (holdToTalk) return;
       if (hasSpeech && latestTranscript) {
         armSilenceTimer(Math.min(silenceMs, 1500));
       } else if (!hasSpeech) {
@@ -548,14 +572,33 @@ export function runBrowserSpeechRecognition(
     recognition.onresult = (event) => {
       if (settled || cancelled) return;
       const parts: string[] = [];
+      let confSum = 0;
+      let confCount = 0;
       for (let i = 0; i < event.results.length; i += 1) {
-        const item = event.results[i]?.[0]?.transcript;
+        const resultItem = event.results[i]?.[0];
+        const item = resultItem?.transcript;
         if (item) parts.push(item);
+        if (
+          typeof resultItem?.confidence === 'number' &&
+          Number.isFinite(resultItem.confidence) &&
+          resultItem.confidence > 0
+        ) {
+          confSum += resultItem.confidence;
+          confCount += 1;
+        }
       }
       const combined = parts.join(' ').trim();
       if (combined) {
+        const now = Date.now();
         hasSpeech = true;
+        if (speechStartedAt === null) {
+          speechStartedAt = now;
+        }
+        lastSpeechAt = now;
         latestTranscript = combined;
+        if (confCount > 0) {
+          latestConfidence = confSum / confCount;
+        }
         if (noSpeechTimer !== null) {
           window.clearTimeout(noSpeechTimer);
           noSpeechTimer = null;
@@ -613,7 +656,7 @@ export function runBrowserSpeechRecognition(
       }, maxDurationMs);
     }
 
-    if (noSpeechTimeoutMs > 0) {
+    if (!holdToTalk && noSpeechTimeoutMs > 0) {
       noSpeechTimer = window.setTimeout(() => {
         noSpeechTimer = null;
         if (!hasSpeech && !latestTranscript) {
@@ -661,6 +704,13 @@ export function runBrowserSpeechRecognition(
         // Ignore abort errors
       }
     },
+    getMeta: () => ({
+      confidence: latestConfidence,
+      durationMs:
+        speechStartedAt !== null && lastSpeechAt !== null
+          ? Math.max(0, lastSpeechAt - speechStartedAt)
+          : 0,
+    }),
     resultPromise,
   };
 }

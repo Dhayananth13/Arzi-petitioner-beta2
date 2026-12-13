@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { X } from 'lucide-react';
 import { getAllPetitionTypeRows } from '../utils/submissionGuide';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
 interface PetitionTypesModalProps {
   open: boolean;
@@ -8,16 +9,8 @@ interface PetitionTypesModalProps {
 }
 
 export function PetitionTypesModal({ open, onClose }: PetitionTypesModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  useAccessibleDialog(open, onClose, modalRef);
 
   if (!open) return null;
 
@@ -36,7 +29,11 @@ export function PetitionTypesModal({ open, onClose }: PetitionTypesModalProps) {
         }
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[#1d2a4d]/20 bg-[#fffdf8] shadow-2xl">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[#1d2a4d]/20 bg-[#fffdf8] shadow-2xl"
+      >
         <div className="flex items-center justify-between gap-3 border-b border-[#1d2a4d]/15 bg-[#f6f1e7] px-5 py-4">
           <div>
             <h2

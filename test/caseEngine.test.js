@@ -196,8 +196,20 @@ test('6. Multi-turn location reply preserves Village, Taluk, District, State and
     todayDate: '12 December 2026',
     forceTemplate: true,
   });
-  assert.equal(turn3.caseState.ready, true);
+  assert.equal(turn3.caseState.ready, false);
+  assert.ok(turn3.caseState.missing.includes('PIN Code'));
   assert.ok(turn3.caseState.letter.includes('TN-456789'));
+
+  const turn4 = caseEngine.buildValidatedCaseTurn({
+    latestUserUtterance: '626203',
+    priorCase: turn3.caseState,
+    selectedLanguages: ['ta'],
+    todayDate: '12 December 2026',
+    forceTemplate: true,
+  });
+  assert.equal(turn4.caseState.ready, true);
+  assert.ok(turn4.caseState.letter.includes('TN-456789'));
+  assert.ok(turn4.caseState.letter.includes('626203'));
 });
 
 test('7. buildTemplateFallbackCase never pastes raw non-English speech into the letter', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import {
   AppSettings,
@@ -6,6 +6,7 @@ import {
   LetterLanguageSetting,
   SpeechEnginePreference,
 } from '../types';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
 interface SettingsModalProps {
   open: boolean;
@@ -21,6 +22,9 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useAccessibleDialog(open, onClose, dialogRef);
 
   useEffect(() => {
     if (open) {
@@ -42,8 +46,15 @@ export function SettingsModal({
       aria-modal="true"
       aria-labelledby="settings-title"
       className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#1d2a4d]/45 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-2 border-[#1d2a4d]/20 bg-[#fffdf8] p-5 shadow-2xl sm:p-6">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-2 border-[#1d2a4d]/20 bg-[#fffdf8] p-5 shadow-2xl sm:p-6"
+      >
         <div className="flex items-center justify-between border-b border-[#1d2a4d]/10 pb-3">
           <h2 id="settings-title" className="font-heading text-xl font-bold text-[#1d2a4d]">
             Settings · सेटिंग्स
@@ -119,10 +130,16 @@ export function SettingsModal({
           {/* Speak Replies Toggle */}
           <div className="flex items-center justify-between rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] px-4 py-3">
             <div>
-              <div className="text-sm font-bold text-[#1d2a4d]">
+              <div
+                id="speak-replies-label"
+                className="text-sm font-bold text-[#1d2a4d]"
+              >
                 Speak replies aloud
               </div>
-              <div className="text-xs text-[#1d2a4d]/70">
+              <div
+                id="speak-replies-desc"
+                className="text-xs text-[#1d2a4d]/70"
+              >
                 Reads Arzi&apos;s questions aloud using voice synthesis
               </div>
             </div>
@@ -130,6 +147,8 @@ export function SettingsModal({
               type="button"
               role="switch"
               aria-checked={draft.speakReplies}
+              aria-labelledby="speak-replies-label"
+              aria-describedby="speak-replies-desc"
               onClick={() =>
                 setDraft({ ...draft, speakReplies: !draft.speakReplies })
               }

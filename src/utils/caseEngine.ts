@@ -10,12 +10,17 @@ import {
 } from '../types';
 import {
   OFFICE_ROUTING_TABLE,
+  PIN_CODE_REQUIRED_FIELD,
   RequiredFieldSpec,
   ResolvedOfficeRouting,
   SUB_DISTRICT_LABEL_PATTERN,
+  VILLAGE_WARD_ONLY_FIELD,
   detectDocTypeFromRoutingTable,
   getSubDistrictFieldSpec,
+  hasHigherLocationOnly,
+  hasPinCodeValue,
   hasSubDistrictValue,
+  hasVillageOrWardValue,
   resolveOfficeRouting,
 } from '../data/officeRouting';
 import {
@@ -24,7 +29,10 @@ import {
   buildTemplateLetter,
   synthesizeFormalIssueSummary,
 } from './templates';
-import { enforceLetterGrounding } from './letterGrounding.js';
+import {
+  enforceLetterGrounding,
+  localizeDateInLetter,
+} from './letterGrounding.js';
 
 const PLACEHOLDER_OR_EMPTY_REGEX =
   /^(\[.*\]|unknown|n\/a|na|none|not\s+(provided|given|mentioned|available|known)|—|-)$/i;
@@ -737,10 +745,17 @@ function extractLocationFieldsFromUtterance(
     locFields.push({ label: 'State', value: matchedState });
   }
 
-  // 6. Pin code
-  const pinMatch = text.match(/(?:pin\s*(?:code)?|pincode|पिन\s*कोड)\s*[:=-]?\s*(\d{6})\b/i);
-  if (pinMatch?.[1]) {
-    locFields.push({ label: 'Pin Code', value: pinMatch[1] });
+  // 6. Pin code (labeled on any turn, or standalone 6-digit PIN when PIN code was just asked)
+  const labeledPinMatch = text.match(
+    /(?:pin\s*(?:code)?|pincode|postal\s*code|पिन\s*कोड|அஞ்சல்\s*குறியீடு|பின்\s*கோட்|পিন\s*কোড|పిన్\s*కోడ్|ಪಿನ್\s*ಕೋಡ್|പിൻ\s*കോഡ്|પિન\s*કોડ|ਪਿੰਨ\s*ਕੋਡ|ପିନ୍\s*କୋଡ୍|পিন\s*ক’ড|پن\s*کوڈ)\s*(?:is|[:=-])?\s*([1-9]\d{2}\s?\d{3})\b/i
+  );
+  if (labeledPinMatch?.[1]) {
+    locFields.push({ label: 'PIN Code', value: labeledPinMatch[1].replace(/\s+/g, '') });
+  } else if (currentlyAskedField?.key === 'pin_code') {
+    const standalonePinMatch = text.match(/\b([1-9]\d{2}\s?\d{3})\b/);
+    if (standalonePinMatch?.[1]) {
+      locFields.push({ label: 'PIN Code', value: standalonePinMatch[1].replace(/\s+/g, '') });
+    }
   }
 
   // 7. Comma-separated multi-part location answer when Location was just asked
@@ -751,7 +766,12 @@ function extractLocationFieldsFromUtterance(
     const rawParts = text
       .split(/[,/]+/)
       .map((p) => cleanLocationToken(p))
-      .filter((p) => p.length > 0 && p.toLowerCase() !== (matchedState || '').toLowerCase());
+      .filter(
+        (p) =>
+          p.length > 0 &&
+          p.toLowerCase() !== (matchedState || '').toLowerCase() &&
+          !/^(?:pin\s*(?:code)?\s*[:=-]?\s*)?[1-9]\d{2}\s?\d{3}$/i.test(p)
+      );
 
     if (!hasAnyCoreLoc) {
       if (rawParts.length >= 3) {
@@ -766,7 +786,9 @@ function extractLocationFieldsFromUtterance(
           { label: 'District', value: rawParts[1] }
         );
       } else if (rawParts.length === 1 && !matchedState) {
-        locFields.push({ label: 'Location', value: rawParts[0] });
+        const singleVal = rawParts[0];
+        const isWard = /\bward\b|வார்டு|वार्ड|ವಾರ್ಡ್|వార్డు|ওয়ার্ড/i.test(singleVal);
+        locFields.push({ label: isWard ? 'Ward' : 'Village', value: singleVal });
       }
     } else if (rawParts.length >= 2) {
       // Fill any unlabeled Village / District parts in mixed replies like "Kovilpatti, Sattur taluk, Virudhunagar, Tamil Nadu"
@@ -875,21 +897,31 @@ export function extractOfflineFieldsFromUtterance(
   const locFields = extractLocationFieldsFromUtterance(text, currentlyAskedField);
   extracted.push(...locFields);
 
-  // 3. Pension / Scheme / Ration / Land / Job Card IDs
-  const idMatch = text.match(
-    /\b([A-Z]{2,5}[-/][A-Z0-9]{2,6}[-/][A-Z0-9]{2,8}|[A-Z]{2,5}[-/]\d{4,12}|[A-Z]{2,4}\d{4,10}|\d{5,14})\b/
+  // 3. Pension / Scheme / Ration / Land / Job Card IDs (never confuse a 6-digit PIN code with an ID)
+  const extractedPinValues = new Set(
+    locFields
+      .filter((f) => PIN_CODE_REQUIRED_FIELD.labelPattern.test(f.label.trim()))
+      .map((f) => f.value.trim())
   );
-  if (idMatch?.[1]) {
-    if (docType === 'pension_complaint') {
-      extracted.push({ label: 'Pension ID', value: idMatch[1] });
-    } else if (docType === 'ration_card_request') {
-      extracted.push({ label: 'Ration Card / Application Ref', value: idMatch[1] });
-    } else if (docType === 'wage_complaint') {
-      extracted.push({ label: 'Job Card / Work Reference', value: idMatch[1] });
-    } else if (docType === 'scholarship_appeal') {
-      extracted.push({ label: 'Scholarship Application ID', value: idMatch[1] });
-    } else if (docType === 'land_record_correction') {
-      extracted.push({ label: 'Khata / Khasra / Plot No.', value: idMatch[1] });
+  if (currentlyAskedField?.key !== 'pin_code') {
+    const idCandidates = [
+      ...text.matchAll(
+        /\b([A-Z]{2,5}[-/][A-Z0-9]{2,6}[-/][A-Z0-9]{2,8}|[A-Z]{2,5}[-/]\d{4,12}|[A-Z]{2,4}\d{4,10}|\d{5,14})\b/g
+      ),
+    ];
+    const idMatch = idCandidates.find((m) => !extractedPinValues.has(m[1]));
+    if (idMatch?.[1]) {
+      if (docType === 'pension_complaint') {
+        extracted.push({ label: 'Pension ID', value: idMatch[1] });
+      } else if (docType === 'ration_card_request') {
+        extracted.push({ label: 'Ration Card / Application Ref', value: idMatch[1] });
+      } else if (docType === 'wage_complaint') {
+        extracted.push({ label: 'Job Card / Work Reference', value: idMatch[1] });
+      } else if (docType === 'scholarship_appeal') {
+        extracted.push({ label: 'Scholarship Application ID', value: idMatch[1] });
+      } else if (docType === 'land_record_correction') {
+        extracted.push({ label: 'Khata / Khasra / Plot No.', value: idMatch[1] });
+      }
     }
   }
 
@@ -942,6 +974,7 @@ export function extractOfflineFieldsFromUtterance(
       } else if (
         currentlyAskedField.key !== 'location' &&
         currentlyAskedField.key !== 'sub_district' &&
+        currentlyAskedField.key !== 'pin_code' &&
         text.length <= 120
       ) {
         extracted.push({
@@ -1021,24 +1054,54 @@ export function getMissingRequiredFields(
   extraTexts: string[] = []
 ): RequiredFieldSpec[] {
   const rule = OFFICE_ROUTING_TABLE[docType] || OFFICE_ROUTING_TABLE.public_grievance;
-  const missing = rule.requiredFields.filter(
-    (req) =>
-      !fields.some(
-        (f) => req.labelPattern.test(f.label.trim()) && isFilledFieldValue(f.value)
-      )
-  );
+  const missing: RequiredFieldSpec[] = [];
+
+  for (const req of rule.requiredFields) {
+    if (req.key === 'location') {
+      // Location is ONLY filled when village/ward is given — NOT just district/taluk
+      if (!hasVillageOrWardValue(fields)) {
+        missing.push(hasHigherLocationOnly(fields) ? VILLAGE_WARD_ONLY_FIELD : req);
+      }
+      continue;
+    }
+
+    const filled = fields.some(
+      (f) => req.labelPattern.test(f.label.trim()) && isFilledFieldValue(f.value)
+    );
+    if (!filled) {
+      missing.push(req);
+    }
+  }
 
   // If state-specific (or level-specific) routing requires Taluk / Block / Tehsil and it is not given yet,
-  // ask for it by voice once general location (e.g. District / State) has been provided.
+  // ask for it by voice (one question at a time) after Village/Ward.
   const routing = resolveOfficeRouting(docType, fields, extraTexts);
-  const locationMissing = missing.some((m) => m.key === 'location');
-  if (routing.needsSubDistrict && !hasSubDistrictValue(fields) && !locationMissing) {
+  if (routing.needsSubDistrict && !hasSubDistrictValue(fields)) {
     const subSpec = getSubDistrictFieldSpec(routing.subDistrictTerm);
+    const locIdx = missing.findIndex((m) => m.key === 'location');
     const nameIdx = missing.findIndex((m) => m.key === 'name');
-    if (nameIdx !== -1) {
+    if (locIdx !== -1) {
+      missing.splice(locIdx + 1, 0, subSpec);
+    } else if (nameIdx !== -1) {
       missing.splice(nameIdx + 1, 0, subSpec);
     } else {
       missing.unshift(subSpec);
+    }
+  }
+
+  // Require PIN Code before marking Ready to sign (asked one question at a time after village/ward & sub-district)
+  if (!hasPinCodeValue(fields)) {
+    const subIdx = missing.findIndex((m) => m.key === 'sub_district');
+    const locIdx = missing.findIndex((m) => m.key === 'location');
+    const nameIdx = missing.findIndex((m) => m.key === 'name');
+    if (subIdx !== -1) {
+      missing.splice(subIdx + 1, 0, PIN_CODE_REQUIRED_FIELD);
+    } else if (locIdx !== -1) {
+      missing.splice(locIdx + 1, 0, PIN_CODE_REQUIRED_FIELD);
+    } else if (nameIdx !== -1) {
+      missing.splice(nameIdx + 1, 0, PIN_CODE_REQUIRED_FIELD);
+    } else {
+      missing.push(PIN_CODE_REQUIRED_FIELD);
     }
   }
 
@@ -1076,6 +1139,19 @@ export function getValidationBreakdown(
   const requiredMissing: string[] = [];
 
   for (const req of rule.requiredFields) {
+    if (req.key === 'location') {
+      if (hasVillageOrWardValue(caseState.fields)) {
+        requiredFilled.push(req.label);
+      } else {
+        requiredMissing.push(
+          hasHigherLocationOnly(caseState.fields)
+            ? VILLAGE_WARD_ONLY_FIELD.label
+            : req.label
+        );
+      }
+      continue;
+    }
+
     const matched = caseState.fields.some(
       (f) => req.labelPattern.test(f.label.trim()) && isFilledFieldValue(f.value)
     );
@@ -1095,8 +1171,15 @@ export function getValidationBreakdown(
     }
   }
 
+  if (hasPinCodeValue(caseState.fields)) {
+    requiredFilled.push(PIN_CODE_REQUIRED_FIELD.label);
+  } else {
+    requiredMissing.push(PIN_CODE_REQUIRED_FIELD.label);
+  }
+
   return {
-    requiredTotal: rule.requiredFields.length + (routing.needsSubDistrict ? 1 : 0),
+    requiredTotal:
+      rule.requiredFields.length + (routing.needsSubDistrict ? 1 : 0) + 1,
     requiredFilled,
     requiredMissing,
     officeReason: routing.reason || caseState.officeReason || rule.officeReason,
@@ -1447,6 +1530,7 @@ export function buildValidatedCaseTurn(params: {
   } | null;
   forceTemplate?: boolean;
   preserveAuthority?: boolean;
+  letterLanguage?: LanguageCode;
 }): NormalizedTurnResult {
   const {
     latestUserUtterance,
@@ -1457,6 +1541,7 @@ export function buildValidatedCaseTurn(params: {
     aiResult,
     forceTemplate = false,
     preserveAuthority = false,
+    letterLanguage,
   } = params;
 
   const primaryLang: LanguageCode = selectedLanguages[0] || 'hi';
@@ -1706,13 +1791,18 @@ export function buildValidatedCaseTurn(params: {
     confirmedApplicantName
   );
 
-  // Post-generation factuality check: replace any unsupported claim in numbered points with a placeholder
-  const letter = enforceLetterGrounding(alignedLetter, {
+  // Post-generation factuality check & localized date formatting
+  const groundedLetter = enforceLetterGrounding(alignedLetter, {
     fields: mergedFields,
     userMessages: allUserMessages,
     docType,
     todayDate,
+    letterLanguage: letterSource === 'ai' ? letterLanguage : 'en',
   }).letter;
+  const letter =
+    letterSource === 'ai' && letterLanguage
+      ? localizeDateInLetter(groundedLetter, letterLanguage, todayDate)
+      : groundedLetter;
 
   // 7. Craft warm spoken reply in the active language
   const aiLangMatchesPrimary =

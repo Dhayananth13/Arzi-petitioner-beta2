@@ -48,7 +48,7 @@ const COMMON_NAME_FIELD: RequiredFieldSpec = {
 const COMMON_LOCATION_FIELD: RequiredFieldSpec = {
   key: 'location',
   label: 'Location (Village/District)',
-  labelPattern: /^(location|village|ward|block|taluk|taluka|tehsil|mandal|sub-?division|district|address|city|town|place|गाँव|ग्राम|जिला|ज़िला|जिल्हा|ब्लॉक|तहसील|तालुका|प्रखंड|पता|கிராமம்|ஊர்|வார்டு|வட்டம்|தாலுகா|மாவட்டம்|మండలం|జిల్లా|গ্রাম|জেলা|ಗ್ರಾಮ|ತಾಲೂಕು|ಜಿಲ್ಲೆ|വില്ലേജ്|താലൂക്ക്|ജില്ല|ગામ|તાલુકો|જિલ્લો|ਪਿੰਡ|ਤਹਿਸੀਲ|ਜ਼ਿਲ੍ਹਾ|ଗାଁ|ବ୍ଲକ|ଜିଲ୍ଲା|গাঁও|জিলা|گاؤں|تحصیل|ضلع)/i,
+  labelPattern: /^(location|village|ward|street|locality|mohalla|colony|hamlet|panchayat|gram|block|taluk|taluka|tehsil|mandal|sub-?division|district|address|city|town|place|गाँव|ग्राम|वार्ड|मोहल्ला|जिला|ज़िला|जिल्हा|ब्लॉक|तहसील|तालुका|प्रखंड|पता|கிராமம்|ஊர்|வார்டு|தெரு|பகுதி|வட்டம்|தாலுகா|மாவட்டம்|మండలం|జిల్లా|গ্রাম|জেলা|ಗ್ರಾಮ|ತಾಲೂಕು|ಜಿಲ್ಲೆ|വില്ലേജ്|താലൂക്ക്|ജില്ല|ગામ|તાલુકો|જિલ્લો|ਪਿੰਡ|ਤਹਿਸੀਲ|ਜ਼ਿਲ੍ਹਾ|ଗାଁ|ବ୍ଲକ|ଜିଲ୍ଲା|গাঁও|জিলা|گاؤں|تحصیل|ضلع)/i,
   questions: {
     hi: 'आप किस गाँव या वार्ड, ब्लॉक और ज़िले से बोल रहे हैं?',
     en: 'Which village or ward, block, and district are you from?',
@@ -65,6 +65,156 @@ const COMMON_LOCATION_FIELD: RequiredFieldSpec = {
     ur: 'آپ کس گاؤں یا وارڈ، بلاک اور ضلع سے بول رہے ہیں؟',
   },
 };
+
+export const VILLAGE_WARD_ONLY_FIELD: RequiredFieldSpec = {
+  key: 'location',
+  label: 'Location (Village/Ward)',
+  labelPattern: /^(village|ward|street|locality|mohalla|colony|hamlet|panchayat|gram|गाँव|ग्राम|वार्ड|मोहल्ला|கிராமம்|ஊர்|வார்டு|தெரு|பகுதி|గ్రామం|వార్డు|গ্রাম|ওয়ার্ড|ಗ್ರಾಮ|ವಾರ್ಡ್|വില്ലേജ്|വാർഡ്|ગામ|વોર્ડ|ਪਿੰਡ|ਵਾਰਡ|ଗାଁ|ୱାର୍ଡ|গাঁও|ৱাৰ্ড|گاؤں|وارڈ)/i,
+  questions: {
+    hi: 'आप किस गाँव या वार्ड में रहते हैं?',
+    en: 'Which village or ward do you live in?',
+    ta: 'நீங்கள் எந்த கிராமம் அல்லது வார்டில் வசிக்கிறீர்கள்?',
+    bn: 'আপনি কোন গ্রাম বা ওয়ার্ডে থাকেন?',
+    te: 'మీరు ఏ గ్రామం లేదా వార్డులో నివసిస్తున్నారు?',
+    mr: 'तुम्ही कोणत्या गावात किंवा वॉर्डात राहता?',
+    kn: 'ನೀವು ಯಾವ ಗ್ರಾಮ ಅಥವಾ ವಾರ್ಡ್‌ನಲ್ಲಿ ವಾಸಿಸುತ್ತೀರಿ?',
+    ml: 'നിങ്ങൾ ഏത് ഗ്രാമത്തിൽ അല്ലെങ്കിൽ വാർഡിലാണ് താമസിക്കുന്നത്?',
+    gu: 'તમે કયા ગામ કે વોર્ડમાં રહો છો?',
+    pa: 'ਤੁਸੀਂ ਕਿਸ ਪਿੰਡ ਜਾਂ ਵਾਰਡ ਵਿੱਚ ਰਹਿੰਦੇ ਹੋ?',
+    or: 'ଆପଣ କେଉଁ ଗାଁ ବା ୱାର୍ଡରେ ରୁହନ୍ତି?',
+    as: 'আপুনি কোন গাঁও বা ৱাৰ্ডত থাকে?',
+    ur: 'آپ کس گاؤں یا وارڈ میں رہتے ہیں؟',
+  },
+};
+
+export const PIN_CODE_REQUIRED_FIELD: RequiredFieldSpec = {
+  key: 'pin_code',
+  label: 'PIN Code',
+  labelPattern: /^(pin\s*code|pincode|pin|postal\s*code|पिन\s*कोड|அஞ்சல்\s*குறியீடு|பின்\s*கோட்|পিন\s*কোড|పిన్\s*కోడ్|ಪಿನ್\s*ಕೋಡ್|പിൻ\s*കോഡ്|પિન\s*કોડ|ਪਿੰਨ\s*ਕੋਡ|ପିନ୍\s*କୋଡ୍|পিন\s*ক’ড|پن\s*کوڈ)/i,
+  questions: {
+    hi: 'आपके क्षेत्र का पिन कोड क्या है?',
+    en: 'What is your area PIN code?',
+    ta: 'உங்கள் பகுதியின் அஞ்சல் குறியீடு (PIN code) என்ன?',
+    bn: 'আপনার এলাকার পিন কোড কত?',
+    te: 'మీ ప్రాంతం పిన్ కోడ్ ఏమిటి?',
+    mr: 'तुमच्या भागाचा पिन कोड काय आहे?',
+    kn: 'ನಿಮ್ಮ ಪ್ರದೇಶದ ಪಿನ್ ಕೋಡ್ ಏನು?',
+    ml: 'നിങ്ങളുടെ പ്രദേശത്തിന്റെ പിൻ കോഡ് എന്താണ്?',
+    gu: 'તમારા વિસ્તારનો પિન કોડ શું છે?',
+    pa: 'ਤੁਹਾਡੇ ਇਲਾਕੇ ਦਾ ਪਿੰਨ ਕੋਡ ਕੀ ਹੈ?',
+    or: 'ଆପଣଙ୍କ ଅଞ୍ଚଳର ପିନ୍ କୋଡ୍ କଣ?',
+    as: 'আপোনাৰ এলেকাৰ পিন ক’ড কি?',
+    ur: 'آپ کے علاقے کا پن کوڈ کیا ہے؟',
+  },
+};
+
+const EXPLICIT_VILLAGE_WARD_LABEL_REGEX =
+  /^(village|ward|street|locality|mohalla|colony|hamlet|panchayat|gram|gram\s*panchayat|गाँव|ग्राम|वार्ड|मोहल्ला|கிராமம்|ஊர்|வார்டு|தெரு|பகுதி|గ్రామం|వార్డు|গ্রাম|ওয়ার্ড|ಗ್ರಾಮ|ವಾರ್ಡ್|വില്ലേജ്|വാർഡ്|ગામ|વોર્ડ|ਪਿੰਡ|ਵਾਰਡ|ଗାଁ|ୱାର୍ଡ|গাঁও|ৱাৰ্ড|گاؤں|وارڈ)/i;
+
+const HIGHER_ADMIN_LABEL_REGEX =
+  /^(district|dist\.?|taluk|taluka|block|tehsil|mandal|sub-?division|anchal|state|जिला|ज़िला|जिल्हा|ब्लॉक|तहसील|तालुका|प्रखंड|राज्य|மாவட்டம்|வட்டம்|தாலுகா|மாநிலம்|జిల్లా|మండలం|రాష్ట్రం|জেলা|ব্লক|রাজ্য|ಜಿಲ್ಲೆ|ತಾಲೂಕು|ರಾಜ್ಯ|ജില്ല|താലൂക്ക്|സംസ്ഥാനം|જિલ્લો|તાલુકો|રાજ્ય|ਜ਼ਿਲ੍ਹਾ|ਤਹਿਸੀਲ|ਰਾਜ|ଜିଲ୍ଲା|ବ୍ଲକ|ରାଜ୍ୟ|জিলা|ৰাজ্য|ضلع|تحصیل|ریاست)/i;
+
+const GENERIC_LOCATION_LABEL_REGEX =
+  /^(location|address|place|town|city|पता|पत्ता|ಸ್ಥಳ|സ്ഥലം|સ્થળ|ਪਤਾ|ଠିକଣା|ঠিকনা|پتہ)/i;
+
+const HIGHER_ADMIN_SEGMENT_REGEX =
+  /\b(district|dist\.?|taluk|taluka|block|tehsil|mandal|sub-?division|anchal|state|tamil\s*nadu|karnataka|bihar|uttar\s*pradesh|maharashtra|west\s*bengal|kerala|gujarat|punjab|odisha|assam|telangana|andhra\s*pradesh|rajasthan|madhya\s*pradesh|haryana|jharkhand|chhattisgarh|uttarakhand|himachal\s*pradesh|delhi|jammu|kashmir|goa|tripura|manipur|meghalaya|mizoram|nagaland|sikkim|arunachal|puducherry)\b|जिला|ज़िला|ब्लॉक|तहसील|तालुका|प्रखंड|राज्य|மாவட்டம்|வட்டம்|தாலுகா|மாநிலம்|தமிழ்நாடு|ಕರ್ನಾಟಕ|ಜಿಲ್ಲೆ|ತಾಲೂಕು/i;
+
+const KNOWN_DISTRICT_ONLY_NAMES_REGEX =
+  /^(madurai|chennai|coimbatore|salem|erode|vellore|thanjavur|trichy|tiruchirappalli|tirunelveli|dindigul|virudhunagar|kanchipuram|tiruppur|karur|cuddalore|theni|pudukkottai|bengaluru|bangalore|tumakuru|tumkur|mysuru|mysore|mangaluru|mangalore|hubballi|dharwad|belagavi|kalaburagi|ballari|davanagere|shivamogga|udupi|hassan|mandya|kolar|patna|gaya|gopalganj|sitamarhi|muzaffarpur|bhagalpur|darbhanga|siwan|nalanda|purnia|lucknow|kanpur|varanasi|prayagraj|allahabad|agra|meerut|gorakhpur|noida|ghaziabad|bareilly|aligarh|jhansi|ayodhya|mathura|pune|mumbai|nagpur|nashik|thane|kolkata|howrah|hyderabad|warangal|vijayawada|visakhapatnam|guntur|kochi|ernakulam|thiruvananthapuram|kozhikode|ahmedabad|surat|vadodara|rajkot|amritsar|ludhiana|jalandhar|bhubaneswar|cuttack|puri|guwahati|dibrugarh|jaipur|jodhpur|udaipur|bhopal|indore|ranchi|raipur|srinagar|மதுரை|சென்னை|கோயம்புத்தூர்|ಬೆಂಗಳೂರು|ತುಮಕೂರು|ಮೈಸೂರು|गोपालगंज|पटना|लखनऊ)$/i;
+
+const VALID_PIN_CODE_REGEX = /\b[1-9]\d{5}\b/;
+
+function isFilledRawValue(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !/^\[.*\]$/.test(trimmed);
+}
+
+/**
+ * "Location" is ONLY considered filled when a village or ward (or street/locality)
+ * is provided — NOT when only District, Taluk/Block/Tehsil, or State is given.
+ */
+export function hasVillageOrWardValue(fields: CaseField[] = []): boolean {
+  const higherValues = new Set(
+    fields
+      .filter((f) => HIGHER_ADMIN_LABEL_REGEX.test(f.label.trim()) && isFilledRawValue(f.value))
+      .map((f) =>
+        f.value
+          .trim()
+          .toLowerCase()
+          .replace(/\s+(?:district|dist\.?|taluk|taluka|block|tehsil|mandal)$/i, '')
+      )
+  );
+
+  for (const field of fields) {
+    const label = field.label.trim();
+    if (!isFilledRawValue(field.value)) continue;
+    const val = field.value.trim();
+
+    if (EXPLICIT_VILLAGE_WARD_LABEL_REGEX.test(label)) {
+      if (!HIGHER_ADMIN_SEGMENT_REGEX.test(val) && !VALID_PIN_CODE_REGEX.test(val)) {
+        return true;
+      }
+      // Allow values like "Ward 12" even if digits exist
+      if (/\bward\b|வார்டு|वार्ड|ವಾರ್ಡ್/i.test(val)) {
+        return true;
+      }
+    }
+
+    if (GENERIC_LOCATION_LABEL_REGEX.test(label)) {
+      const segments = val
+        .split(/[,/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        if (VALID_PIN_CODE_REGEX.test(seg) && /^\s*(?:pin\s*(?:code)?\s*[:=-]?\s*)?\d{6}\s*$/i.test(seg)) {
+          continue;
+        }
+        if (HIGHER_ADMIN_SEGMENT_REGEX.test(seg)) continue;
+        const normalizedSeg = seg.toLowerCase();
+        if (higherValues.has(normalizedSeg)) continue;
+        // If a single-segment generic Location is just a known district/city name, it is NOT a village/ward
+        if (segments.length === 1 && KNOWN_DISTRICT_ONLY_NAMES_REGEX.test(normalizedSeg)) {
+          continue;
+        }
+        if (KNOWN_DISTRICT_ONLY_NAMES_REGEX.test(normalizedSeg)) {
+          continue;
+        }
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function hasHigherLocationOnly(fields: CaseField[] = []): boolean {
+  if (hasVillageOrWardValue(fields)) return false;
+  return fields.some(
+    (f) =>
+      (HIGHER_ADMIN_LABEL_REGEX.test(f.label.trim()) ||
+        GENERIC_LOCATION_LABEL_REGEX.test(f.label.trim())) &&
+      isFilledRawValue(f.value)
+  );
+}
+
+export function hasPinCodeValue(fields: CaseField[] = []): boolean {
+  return fields.some((f) => {
+    if (!isFilledRawValue(f.value)) return false;
+    const label = f.label.trim();
+    if (PIN_CODE_REQUIRED_FIELD.labelPattern.test(label)) {
+      return VALID_PIN_CODE_REGEX.test(f.value);
+    }
+    if (
+      GENERIC_LOCATION_LABEL_REGEX.test(label) ||
+      EXPLICIT_VILLAGE_WARD_LABEL_REGEX.test(label)
+    ) {
+      return VALID_PIN_CODE_REGEX.test(f.value);
+    }
+    return false;
+  });
+}
 
 const COMMON_ISSUE_FIELD: RequiredFieldSpec = {
   key: 'issue',

@@ -1,10 +1,11 @@
-import type { CaseField } from '../types';
+import type { CaseField, LanguageCode } from '../types';
 
 export interface GroundingContext {
   fields?: CaseField[];
   userMessages?: string[];
   docType?: string;
   todayDate?: string;
+  letterLanguage?: LanguageCode | string;
 }
 
 export interface GroundingReplacement {
@@ -18,6 +19,19 @@ export interface GroundingResult {
   letter: string;
   replacedPoints: GroundingReplacement[];
 }
+
+export const LOCALIZED_MONTHS: Record<LanguageCode, string[]>;
+
+export function formatLocalizedDate(
+  dateInput?: Date | string,
+  langCode?: LanguageCode | string
+): string;
+
+export function localizeDateInLetter(
+  letter: string,
+  langCode?: LanguageCode | string,
+  fallbackDate?: Date | string
+): string;
 
 export function enforceLetterGrounding(
   letter: string,

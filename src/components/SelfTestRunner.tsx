@@ -211,7 +211,7 @@ export function SelfTestRunner() {
       }
       resetHealthCache();
       const host = sandboxHostRef.current!;
-      host.innerHTML = '';
+      host.replaceChildren();
       const container = document.createElement('div');
       host.appendChild(container);
       let root: Root | null = null;

@@ -524,7 +524,11 @@ export function buildAddressParts(fields: CaseField[]): {
     /^(state|राज्य|மாநிலம்|রাজ্য|రాష్ట్రం|ರಾಜ್ಯ|സംസ്ഥാനം|રાજ્ય|ਰਾਜ|ରାଜ୍ୟ|ৰাজ্য|ریاست)/i,
     ''
   );
-  const pincode = findField(fields, /^(pin\s*code|pincode|पिन\s*कोड)/i, '');
+  const pincode = findField(
+    fields,
+    /^(pin\s*code|pincode|pin|postal\s*code|पिन\s*कोड|அஞ்சல்\s*குறியீடு|பின்\s*கோட்)/i,
+    ''
+  );
   const location = findField(fields, /^(location|address|city|town|place|पता|पत्ता|ಸ್ಥಳ|സ്ഥലം|સ્થળ|ਪਤਾ|ଠିକଣା|ঠিকনা|پتہ)/i, '');
 
   const subDistrictLabel = subDistrictField
@@ -537,10 +541,15 @@ export function buildAddressParts(fields: CaseField[]): {
       : `${subDistrictLabel} ${subDistrictValue}`
     : '';
 
+  const wardField = fields.find(
+    (f) => /^(ward|वार्ड|வார்டு)/i.test(f.label.trim()) && f.value.trim().length > 0 && !/^\[.*\]$/.test(f.value.trim())
+  );
   const formattedVillage = village
     ? /\b(village|ward)\b/i.test(village)
       ? village
-      : `Village ${village}`
+      : wardField && wardField.value.trim() === village
+        ? `Ward ${village}`
+        : `Village ${village}`
     : '';
 
   const formattedDistrict = district
@@ -732,9 +741,18 @@ Mobile: [Mobile number]
         /ration\s*card|card\s*number|application/i,
         '[Ration Card / Application Number]'
       );
+      const rationCorpus = `${issue} ${extraTexts.join(' ')}`;
+      const onlyRiceMentioned =
+        /\brice\b|அரிசி|arisi|चावल|chawal/i.test(rationCorpus) &&
+        !/\b(wheat|sugar|kerosene|dal|pulses|oil|essential\s+commodit|food\s+grains?)\b/i.test(
+          rationCorpus
+        );
+      const supplyPhrase = onlyRiceMentioned
+        ? 'regular monthly rice supply'
+        : 'regular monthly ration supply';
       return `${toBlock}
 
-Subject: Application regarding Ration Card (${cardRef}) — issuance / correction / grain entitlement
+Subject: Application regarding Ration Card (${cardRef})
 
 Respected Sir/Madam,
 
@@ -744,7 +762,7 @@ I, ${name}, resident of ${fullAddress}, respectfully submit the following reques
 2. ${formatIssueLine('Details of issue', issue)}
 3. Prior attempts: [Mention visits to ration shop / block supply office, if any].
 
-I kindly request your good office to inspect my Ration Card record (${cardRef}), complete any pending verification or update, and ensure regular monthly food grain supply to my household.
+I kindly request your good office to inspect my Ration Card record (${cardRef}), complete any pending verification or update, and ensure ${supplyPhrase}.
 
 Enclosures:
 1. Copy of Ration Card / Application Receipt (${cardRef})

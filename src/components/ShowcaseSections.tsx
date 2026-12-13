@@ -382,9 +382,9 @@ export function StorySections({
               <div className="text-xs font-bold uppercase tracking-wider text-[#b3261e]">
                 Today · The Paper Barrier
               </div>
-              <h3 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
+              <h2 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
                 Why voice comes first
-              </h3>
+              </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#1d2a4d]/80">
                 In India, citizens claim pensions, ration cards, land records, and RTI disclosures in writing. Millions can explain their issue clearly out loud, yet pay middlemen or give up because they cannot format an official letter.
               </p>
@@ -434,9 +434,9 @@ export function StorySections({
               <div className="text-xs font-bold uppercase tracking-wider text-[#166534]">
                 Impact · Built for Rural India
               </div>
-              <h3 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
+              <h2 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
                 Ready for phones and Common Service Centres
-              </h3>
+              </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#1d2a4d]/80">
                 Built with oversized touch targets for affordable Android phones and village Common Service Centres (CSCs). Every letter leaves unknown fields as clear bracketed blanks rather than inventing facts, and never requests full Aadhaar, card, or bank account numbers.
               </p>

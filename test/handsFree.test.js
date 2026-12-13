@@ -205,9 +205,11 @@ test('5. Adaptive RMS VAD calibrates on first 500ms, auto-stops after 1.5s silen
   assert.equal(calStep.hasDetectedSpeech, false);
   assert.equal(calStep.action, 'continue');
 
-  // User speaks loudly (RMS 0.09) from 600ms to 1200ms
-  assert.equal(vad.update(0.09, 600).hasDetectedSpeech, true);
-  assert.equal(vad.update(0.08, 1200).action, 'continue');
+  // User speaks loudly (RMS 0.09) from 600ms to 1200ms (sustained >= 600ms burst)
+  assert.equal(vad.update(0.09, 600).hasDetectedSpeech, false);
+  const speechStep = vad.update(0.08, 1200);
+  assert.equal(speechStep.hasDetectedSpeech, true);
+  assert.equal(speechStep.action, 'continue');
 
   // Silence begins at 1250ms; still recording at 2650ms (1400ms silence)
   assert.equal(vad.update(0.01, 1250).action, 'continue');

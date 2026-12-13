@@ -231,3 +231,212 @@ test('5. Localized "One moment" wait message is available for all 13 languages',
   }
   assert.equal(templates.getOneMomentSpokenMessage('en').text, 'One moment.');
 });
+
+test('6. Madurai ration card case (English): strips BPL, essential commodities, severe hardship, family size, health, and unmentioned visits across entire letter', () => {
+  const embellishedMaduraiLetter = `To,
+The Taluk Supply Officer,
+Taluk Civil Supplies Office, Melur,
+Madurai District, Tamil Nadu.
+
+Subject: Restoration of wife's name and supply of rice and other essential commodities in BPL Ration Card TN-334455
+
+Respected Sir/Madam,
+
+I, Murugan, a citizen below the poverty line, residing at Village Keelavalavu, Taluk Melur, District Madurai, Tamil Nadu, PIN 625106, respectfully submit this application.
+
+1. I hold ration card number TN-334455 and support a family of five with elderly parents.
+2. My wife's name was arbitrarily removed from the ration card and we have not received rice and other essential commodities for the past 3 months, causing severe hardship to my family.
+3. I have approached the local fair price shop dealer and concerned officials several times, but no corrective action has been taken.
+4. I am suffering from chronic illness and facing severe financial hardship.
+
+I kindly request you to restore my wife's name in ration card TN-334455 and resume supply of essential commodities to relieve our severe hardship.
+
+Enclosures:
+1. Copy of Ration Card (TN-334455)
+
+Place: Keelavalavu, Melur, Madurai, Tamil Nadu
+Date: 13 December 2026
+
+Yours faithfully,
+Murugan`;
+
+  const result = enforceLetterGrounding(embellishedMaduraiLetter, {
+    userMessages: [
+      "My name is Murugan from Keelavalavu village, Melur taluk, Madurai district, Tamil Nadu, PIN 625106. My ration card number is TN-334455. My wife's name was removed from the ration card and we have not received rice for 3 months.",
+    ],
+    fields: [
+      { label: 'Name', value: 'Murugan' },
+      { label: 'Village', value: 'Keelavalavu' },
+      { label: 'Taluk', value: 'Melur' },
+      { label: 'District', value: 'Madurai' },
+      { label: 'State', value: 'Tamil Nadu' },
+      { label: 'PIN Code', value: '625106' },
+      { label: 'Ration Card / Application Ref', value: 'TN-334455' },
+    ],
+    docType: 'ration_card_request',
+    todayDate: '13 December 2026',
+    letterLanguage: 'en',
+  });
+
+  // Forbidden embellishments must all be gone (outside bracketed placeholders)
+  const nonPlaceholderText = result.letter.replace(/\[[^\]\n]+\]/g, '');
+  assert.ok(!/below the poverty line|\bBPL\b/i.test(result.letter), `Must remove BPL/poverty line:\n${result.letter}`);
+  assert.ok(!/essential commodities/i.test(result.letter), `Must remove essential commodities when only rice was mentioned:\n${result.letter}`);
+  assert.ok(!/severe\s+(?:financial\s+)?hardship|hardship/i.test(nonPlaceholderText), `Must remove severe hardship:\n${result.letter}`);
+  assert.ok(!/family of five|elderly parents/i.test(result.letter), `Must remove invented family size:\n${result.letter}`);
+  assert.ok(!/chronic illness/i.test(result.letter), `Must remove invented health claim:\n${result.letter}`);
+  assert.ok(!/approached the local fair price shop dealer/i.test(result.letter), `Must remove invented prior visit:\n${result.letter}`);
+  assert.ok(!/arbitrarily/i.test(result.letter), `Must remove unsupported adjective "arbitrarily":\n${result.letter}`);
+
+  // User's actual facts must remain intact
+  assert.ok(result.letter.includes('Murugan'));
+  assert.ok(result.letter.includes('TN-334455'));
+  assert.ok(result.letter.includes("wife's name was removed from the ration card"));
+  assert.ok(result.letter.includes('not received rice for the past 3 months'));
+  assert.ok(result.letter.includes('resume supply of rice.'));
+  assert.ok(result.letter.includes('3. [Mention any earlier visits or complaints, if any]'));
+  assert.ok(result.letter.includes('4. [Mention any personal or family hardship caused, if any]'));
+});
+
+test('7. Madurai ration card case (Tamil): removes Tamil BPL/essential commodities/hardship embellishments and formats date in Tamil', async () => {
+  const { localizeDateInLetter, formatLocalizedDate } = await import('../src/utils/letterGrounding.js');
+
+  const tamilEmbellished = `பெறுநர்,
+வட்ட வழங்கல் அலுவலர்,
+மேலூர் வட்டம், மதுரை மாவட்டம், தமிழ்நாடு.
+
+பொருள்: ரேஷன் கார்டு TN-334455 - அரிசி மற்றும் பிற அத்தியாவசியப் பொருட்கள் வழங்கக் கோரி
+
+மதிப்பிற்குரிய ஐயா/அம்மா,
+
+நான், முருகன், வறுமைக் கோட்டிற்குக் கீழ் வாழும் குடிமகன், கீழவளவு கிராமம், மேலூர் வட்டம், மதுரை மாவட்டம் - 625106 என்ற முகவரியில் வசித்து வருகிறேன்.
+
+1. எனது ரேஷன் கார்டு எண் TN-334455. எனது மனைவியின் பெயர் நீக்கப்பட்டு கடந்த 3 மாதங்களாக அரிசி மற்றும் பிற அத்தியாவசியப் பொருட்கள் கிடைக்கவில்லை, இதனால் எனது குடும்பத்திற்கு கடும் சிரமம் ஏற்பட்டுள்ளது.
+2. நியாய விலைக் கடை விற்பனையாளரை பலமுறை அணுகியும் எந்த நடவடிக்கையும் எடுக்கப்படவில்லை.
+
+எனது மனைவியின் பெயரை மீண்டும் சேர்த்து அத்தியாவசியப் பொருட்கள் வழங்கக் கேட்டுக்கொள்கிறேன்.
+
+இடம்: கீழவளவு, மேலூர், மதுரை
+தேதி: 13 December 2026
+
+தங்கள் உண்மையுள்ள,
+முருகன்`;
+
+  const grounded = enforceLetterGrounding(tamilEmbellished, {
+    userMessages: [
+      'என் பெயர் முருகன், கீழவளவு கிராமம், மேலூர் வட்டம், மதுரை, பின்கோட் 625106. ரேஷன் கார்டு TN-334455. என் மனைவி பெயர் நீக்கப்பட்டு 3 மாதமாக அரிசி கிடைக்கவில்லை.',
+    ],
+    fields: [
+      { label: 'Name', value: 'முருகன்' },
+      { label: 'Village', value: 'கீழவளவு' },
+      { label: 'Taluk', value: 'மேலூர்' },
+      { label: 'District', value: 'மதுரை' },
+      { label: 'PIN Code', value: '625106' },
+      { label: 'Ration Card / Application Ref', value: 'TN-334455' },
+    ],
+    docType: 'ration_card_request',
+    todayDate: '13 December 2026',
+    letterLanguage: 'ta',
+  });
+
+  const finalLetter = localizeDateInLetter(grounded.letter, 'ta', '13 December 2026');
+
+  assert.ok(!finalLetter.includes('வறுமைக் கோட்டிற்குக் கீழ்'), `Must strip Tamil BPL claim:\n${finalLetter}`);
+  assert.ok(!finalLetter.includes('அத்தியாவசியப் பொருட்கள்'), `Must replace Tamil essential commodities with rice:\n${finalLetter}`);
+  assert.ok(!finalLetter.includes('கடும் சிரமம்'), `Must strip Tamil severe hardship:\n${finalLetter}`);
+  assert.ok(!finalLetter.includes('பலமுறை அணுகியும்'), `Must replace Tamil invented prior visit:\n${finalLetter}`);
+  assert.ok(finalLetter.includes('அரிசி'), 'Must keep rice (அரிசி)');
+  assert.ok(finalLetter.includes('தேதி: 13 டிசம்பர் 2026'), `Expected Tamil date 13 டிசம்பர் 2026:\n${finalLetter}`);
+
+  assert.equal(formatLocalizedDate(new Date(2026, 11, 13), 'ta'), '13 டிசம்பர் 2026');
+  assert.equal(formatLocalizedDate(new Date(2026, 11, 13), 'hi'), '13 दिसंबर 2026');
+  assert.equal(formatLocalizedDate(new Date(2026, 11, 13), 'kn'), '13 ಡಿಸೆಂಬರ್ 2026');
+  assert.equal(formatLocalizedDate(new Date(2026, 11, 13), 'en'), '13 December 2026');
+
+  const hindiDateNorm = localizeDateInLetter('दिनांक: 13 December 2026', 'hi');
+  assert.equal(hindiDateNorm, 'दिनांक: 13 दिसंबर 2026');
+});
+
+test('8. Address gating: district/taluk alone does NOT mark Location filled; asks Village/Ward then PIN Code one question at a time before Ready to sign', () => {
+  // Turn 1: User gives Name, Melur taluk, Madurai district, Tamil Nadu, Ration Card ID, and issue — NO village/ward and NO PIN code!
+  const turn1 = caseEngine.buildValidatedCaseTurn({
+    latestUserUtterance:
+      "My name is Murugan from Melur taluk, Madurai district, Tamil Nadu. My ration card number is TN-334455. My wife's name was removed and we have not received rice for 3 months.",
+    priorCase: null,
+    selectedLanguages: ['en'],
+    todayDate: '13 December 2026',
+    forceTemplate: true,
+  });
+
+  assert.equal(turn1.caseState.ready, false, 'Must NOT be ready without village/ward and PIN code');
+  const breakdown1 = caseEngine.getValidationBreakdown(turn1.caseState);
+  assert.ok(
+    breakdown1.requiredMissing.some((m) => /Location/i.test(m)),
+    `Location must remain missing when only district/taluk is given, got: ${JSON.stringify(breakdown1.requiredMissing)}`
+  );
+  assert.ok(
+    breakdown1.requiredMissing.includes('PIN Code'),
+    `PIN Code must be listed as missing, got: ${JSON.stringify(breakdown1.requiredMissing)}`
+  );
+  assert.match(
+    turn1.replyText,
+    /Which village or ward/i,
+    `Turn 1 must ask specifically for village/ward first, got: ${turn1.replyText}`
+  );
+
+  // Turn 2: User replies with Village ("Keelavalavu") — now Location is filled, but PIN Code is still missing!
+  const turn2 = caseEngine.buildValidatedCaseTurn({
+    latestUserUtterance: 'Keelavalavu',
+    priorCase: turn1.caseState,
+    selectedLanguages: ['en'],
+    todayDate: '13 December 2026',
+    userMessages: [
+      "My name is Murugan from Melur taluk, Madurai district, Tamil Nadu. My ration card number is TN-334455. My wife's name was removed and we have not received rice for 3 months.",
+    ],
+    forceTemplate: true,
+  });
+
+  assert.equal(turn2.caseState.ready, false, 'Must NOT be ready while PIN code is still missing');
+  assert.ok(
+    turn2.caseState.fields.some((f) => f.label === 'Village' && f.value === 'Keelavalavu'),
+    `Expected Village: Keelavalavu in fields, got: ${JSON.stringify(turn2.caseState.fields)}`
+  );
+  assert.ok(
+    !turn2.caseState.missing.some((m) => /Location/i.test(m)),
+    `Location should now be filled, missing: ${JSON.stringify(turn2.caseState.missing)}`
+  );
+  assert.deepEqual(turn2.caseState.missing, ['PIN Code']);
+  assert.match(
+    turn2.replyText,
+    /PIN code/i,
+    `Turn 2 must ask for PIN code, got: ${turn2.replyText}`
+  );
+
+  // Turn 3: User replies with 6-digit PIN code ("625106") — now Ready to sign!
+  const turn3 = caseEngine.buildValidatedCaseTurn({
+    latestUserUtterance: '625106',
+    priorCase: turn2.caseState,
+    selectedLanguages: ['en'],
+    todayDate: '13 December 2026',
+    userMessages: [
+      "My name is Murugan from Melur taluk, Madurai district, Tamil Nadu. My ration card number is TN-334455. My wife's name was removed and we have not received rice for 3 months.",
+      'Keelavalavu',
+    ],
+    forceTemplate: true,
+  });
+
+  assert.equal(turn3.caseState.ready, true, 'Must be Ready to sign once Village and PIN code are given');
+  assert.ok(
+    turn3.caseState.fields.some((f) => f.label === 'PIN Code' && f.value === '625106'),
+    `Expected PIN Code: 625106 in fields, got: ${JSON.stringify(turn3.caseState.fields)}`
+  );
+  assert.ok(
+    turn3.caseState.fields.some((f) => /Ration Card/i.test(f.label) && f.value === 'TN-334455'),
+    'PIN code must NOT overwrite Ration Card ID'
+  );
+  assert.ok(turn3.caseState.letter.includes('Village Keelavalavu'));
+  assert.ok(turn3.caseState.letter.includes('PIN 625106'));
+  assert.ok(turn3.caseState.letter.includes('regular monthly rice supply'));
+  assert.ok(!/essential commodities/i.test(turn3.caseState.letter));
+});
+

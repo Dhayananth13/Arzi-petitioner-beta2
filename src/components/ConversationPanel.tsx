@@ -9,6 +9,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  Lock,
 } from 'lucide-react';
 import {
   ChatMessage,
@@ -22,6 +23,7 @@ import {
 } from '../types';
 import { TEMPLATE_FALLBACK_OPTIONS } from '../utils/templates';
 import { getMicStateLabel, MicVisualState } from '../utils/voiceCommands';
+import { getHoldToTalkLabel } from '../utils/voiceGuard';
 
 const EMPTY_CHAT_GREETINGS: Record<LanguageCode, string> = {
   hi: 'नमस्ते! अपनी समस्या बोलकर बताएं',
@@ -42,6 +44,8 @@ const EMPTY_CHAT_GREETINGS: Record<LanguageCode, string> = {
 interface ConversationPanelProps {
   selectedLanguages: LanguageCode[];
   onToggleLanguage: (code: LanguageCode) => void;
+  languageLocked?: boolean;
+  onUnlockLanguage?: () => void;
   languageSwitchToast?: string | null;
   messages: ChatMessage[];
   isRecording: boolean;
@@ -51,6 +55,8 @@ interface ConversationPanelProps {
   fallbackNotice: string | null;
   showTemplateFallback?: boolean;
   onToggleMic: () => void;
+  onHoldMicStart?: () => void;
+  onHoldMicEnd?: () => void;
   onSendText: (text: string) => void;
   onRetryMessage?: (msg: ChatMessage) => void;
   onUseTemplateFallback?: (docType?: DocType) => void;
@@ -63,6 +69,8 @@ interface ConversationPanelProps {
   handsFreeListening?: boolean;
   onToggleHandsFree?: () => void;
   onResumeHandsFree?: () => void;
+  noisyRoomMode?: boolean;
+  onToggleNoisyRoom?: () => void;
   saralMode?: boolean;
   onToggleSaralMode?: () => void;
 }
@@ -70,6 +78,8 @@ interface ConversationPanelProps {
 export function ConversationPanel({
   selectedLanguages,
   onToggleLanguage,
+  languageLocked = false,
+  onUnlockLanguage,
   languageSwitchToast = null,
   messages,
   isRecording,
@@ -79,6 +89,8 @@ export function ConversationPanel({
   fallbackNotice,
   showTemplateFallback = false,
   onToggleMic,
+  onHoldMicStart,
+  onHoldMicEnd,
   onSendText,
   onRetryMessage,
   onUseTemplateFallback,
@@ -91,6 +103,8 @@ export function ConversationPanel({
   handsFreeListening = false,
   onToggleHandsFree,
   onResumeHandsFree,
+  noisyRoomMode = false,
+  onToggleNoisyRoom,
   saralMode = false,
   onToggleSaralMode,
 }: ConversationPanelProps) {
@@ -109,7 +123,10 @@ export function ConversationPanel({
       : isSpeaking
         ? 'speaking'
         : 'idle';
-  const micStateLabel = getMicStateLabel(primaryLangCode, micVisualState);
+  const micStateLabel =
+    noisyRoomMode && (micVisualState === 'idle' || micVisualState === 'listening')
+      ? getHoldToTalkLabel(primaryLangCode, micVisualState === 'listening')
+      : getMicStateLabel(primaryLangCode, micVisualState);
 
   const visibleChipLanguages = useMemo(() => {
     const primaryList = PRIMARY_LANGUAGE_CODES.map((code) =>
@@ -255,6 +272,42 @@ export function ConversationPanel({
         <div className="flex flex-wrap gap-2">
           {visibleChipLanguages.map((lang) => {
             const active = primaryLangCode === lang.code;
+            if (active && languageLocked && onUnlockLanguage) {
+              return (
+                <div
+                  key={lang.code}
+                  className="inline-flex min-h-[44px] items-center rounded-xl border-2 border-[#1d2a4d] bg-[#1d2a4d] text-white transition-colors"
+                >
+                  <button
+                    type="button"
+                    data-testid={`lang-chip-${lang.code}`}
+                    onClick={() => {
+                      onToggleLanguage(lang.code);
+                      setMoreLanguagesOpen(false);
+                    }}
+                    aria-pressed={true}
+                    className="min-h-[40px] py-2 pl-3.5 pr-1.5 text-sm font-semibold whitespace-nowrap"
+                  >
+                    <span dir={lang.rtl ? 'rtl' : undefined}>{lang.nativeName}</span>
+                    {lang.nativeName !== lang.name && (
+                      <span className="ml-1.5 text-xs text-white/80">
+                        {lang.name}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="language-lock-toggle"
+                    onClick={onUnlockLanguage}
+                    aria-label="Unlock language auto-detect"
+                    title="Language locked — tap to unlock auto-detect"
+                    className="mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-white transition-colors hover:bg-white/25"
+                  >
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            }
             return (
               <button
                 key={lang.code}
@@ -513,20 +566,63 @@ export function ConversationPanel({
               type="button"
               data-testid="mic-button"
               data-mic-state={micVisualState}
-              onClick={onToggleMic}
+              data-hold-to-talk={noisyRoomMode ? 'true' : 'false'}
+              onClick={() => {
+                if (noisyRoomMode) return;
+                onToggleMic();
+              }}
+              onPointerDown={(e) => {
+                if (!noisyRoomMode || !onHoldMicStart) return;
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                } catch {
+                  // Ignore pointer capture errors on synthetic events
+                }
+                onHoldMicStart();
+              }}
+              onPointerUp={() => {
+                if (!noisyRoomMode || !onHoldMicEnd) return;
+                onHoldMicEnd();
+              }}
+              onPointerCancel={() => {
+                if (!noisyRoomMode || !onHoldMicEnd) return;
+                onHoldMicEnd();
+              }}
+              onKeyDown={(e) => {
+                if (!noisyRoomMode || !onHoldMicStart || e.repeat) return;
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault();
+                  onHoldMicStart();
+                }
+              }}
+              onKeyUp={(e) => {
+                if (!noisyRoomMode || !onHoldMicEnd) return;
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault();
+                  onHoldMicEnd();
+                }
+              }}
               disabled={micVisualState === 'thinking' && !handsFreeEnabled}
               aria-label={
-                micVisualState === 'listening'
-                  ? 'Stop recording'
-                  : micVisualState === 'thinking'
-                    ? 'Thinking'
-                    : micVisualState === 'speaking'
-                      ? handsFreeEnabled && !handsFreePaused
-                        ? 'Pause conversation'
+                noisyRoomMode
+                  ? micVisualState === 'listening'
+                    ? 'Release to send'
+                    : 'Hold to speak'
+                  : micVisualState === 'listening'
+                    ? 'Stop recording'
+                    : micVisualState === 'thinking'
+                      ? 'Thinking'
+                      : micVisualState === 'speaking'
+                        ? handsFreeEnabled && !handsFreePaused
+                          ? 'Pause conversation'
+                          : 'Start speaking'
                         : 'Start speaking'
-                      : 'Start speaking'
               }
               className={`relative flex items-center justify-center rounded-full border-4 border-white text-white shadow-lg transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-75 ${
+                noisyRoomMode ? 'select-none touch-none' : ''
+              } ${
                 saralMode ? 'h-32 w-32' : 'h-24 w-24'
               } ${
                 micVisualState === 'listening'
@@ -600,34 +696,73 @@ export function ConversationPanel({
             )}
           </div>
 
-          {isHandsFreeSupported && onToggleHandsFree && (
+          {((isHandsFreeSupported && onToggleHandsFree) || onToggleNoisyRoom) && (
             <div className="flex flex-col items-center gap-1.5">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={handsFreeEnabled}
-                data-testid="hands-free-toggle"
-                onClick={onToggleHandsFree}
-                className={`inline-flex min-h-[38px] items-center gap-2.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                  handsFreeEnabled
-                    ? 'border-[#1d2a4d] bg-[#1d2a4d] text-white'
-                    : 'border-[#1d2a4d]/20 bg-[#fffdf8] text-[#1d2a4d] hover:border-[#1d2a4d]/45'
-                }`}
-              >
-                <span>Hands-free</span>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                    handsFreeEnabled ? 'bg-[#b3261e]' : 'bg-[#1d2a4d]/25'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      handsFreeEnabled ? 'translate-x-4' : 'translate-x-1'
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {isHandsFreeSupported && onToggleHandsFree && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={handsFreeEnabled}
+                    disabled={noisyRoomMode}
+                    data-testid="hands-free-toggle"
+                    onClick={onToggleHandsFree}
+                    title={
+                      noisyRoomMode
+                        ? 'Turn off Noisy room mode to use Hands-free'
+                        : 'Toggle Hands-free conversation mode'
+                    }
+                    className={`inline-flex min-h-[38px] items-center gap-2.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      handsFreeEnabled
+                        ? 'border-[#1d2a4d] bg-[#1d2a4d] text-white'
+                        : 'border-[#1d2a4d]/20 bg-[#fffdf8] text-[#1d2a4d] hover:border-[#1d2a4d]/45'
                     }`}
-                  />
-                </span>
-              </button>
+                  >
+                    <span>Hands-free</span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        handsFreeEnabled ? 'bg-[#b3261e]' : 'bg-[#1d2a4d]/25'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          handsFreeEnabled ? 'translate-x-4' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
+
+                {onToggleNoisyRoom && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={noisyRoomMode}
+                    data-testid="noisy-room-toggle"
+                    onClick={onToggleNoisyRoom}
+                    className={`inline-flex min-h-[38px] items-center gap-2.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      noisyRoomMode
+                        ? 'border-[#1d2a4d] bg-[#1d2a4d] text-white'
+                        : 'border-[#1d2a4d]/20 bg-[#fffdf8] text-[#1d2a4d] hover:border-[#1d2a4d]/45'
+                    }`}
+                  >
+                    <span>Noisy room</span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        noisyRoomMode ? 'bg-[#b3261e]' : 'bg-[#1d2a4d]/25'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          noisyRoomMode ? 'translate-x-4' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
+              </div>
 
               {handsFreeEnabled && handsFreePaused && (
                 <button

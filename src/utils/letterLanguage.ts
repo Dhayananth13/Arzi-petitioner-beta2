@@ -332,3 +332,9 @@ export function isLanguageCode(value: unknown): value is LanguageCode {
     LANGUAGE_OPTIONS_BY_CODE.has(value as LanguageCode)
   );
 }
+
+export {
+  formatLocalizedDate,
+  localizeDateInLetter,
+} from './letterGrounding.js';
+
