@@ -292,7 +292,6 @@ Built for **India Runs on Voice** (Scaler × Wispr Flow · Track: Civic services
 | --- | --- | --- |
 | Nagarajan R | Team management and build | [@Nagaraj1399](https://github.com/Nagaraj1399) |
 | Dhayananth G B | Site designing and build | [@Dhayananth13](https://github.com/Dhayananth13) |
-| Basil Ahamed | Build and testing | — |
 
 ## 📄 License
 

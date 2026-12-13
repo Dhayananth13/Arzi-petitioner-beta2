@@ -47,11 +47,16 @@ test('1. Mobile (<768px): compact Header menu, shorter hero media (<=40vh), mic+
   assert.match(showcaseSrc, /data-testid="hero-media-box"/);
   assert.match(showcaseSrc, /max-h-\[40svh\]/);
 
-  // ConversationPanel: mic+greeting block is order-1 on mobile, single Language chip opens full list
-  assert.match(convSrc, /data-testid="mic-workspace-block"[\s\S]*?order-1/);
-  assert.match(convSrc, /data-testid="mobile-empty-greeting"/);
+  // ConversationPanel mobile order: (a) language chip top -> (b) messages -> (c) mic+options+status -> (d) Wispr box bottom
+  assert.match(convSrc, /data-testid="language-bar-block"[\s\S]*?order-1/);
+  assert.match(convSrc, /data-testid="conversation-thread-block"[\s\S]*?order-2/);
+  assert.match(convSrc, /data-testid="mic-workspace-block"[\s\S]*?order-3/);
   assert.match(convSrc, /data-testid="mobile-language-chip"/);
   assert.match(convSrc, /Language:\{' '\}/);
+  assert.match(
+    convSrc,
+    /latestMessageRef\.current\?\.scrollIntoView\(\{\s*behavior:\s*'smooth',\s*block:\s*'nearest',\s*\}\)/
+  );
 });
 
 test('2. Hero "Start speaking" scrolls to mic and starts listening immediately without a second tap', () => {

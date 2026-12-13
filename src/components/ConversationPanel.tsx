@@ -100,6 +100,7 @@ export function ConversationPanel({
   const [moreLanguagesOpen, setMoreLanguagesOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const latestMessageRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const optionsContainerRef = useRef<HTMLDivElement | null>(null);
   const lastFocusedReplyIdRef = useRef<string | null>(null);
@@ -151,6 +152,10 @@ export function ConversationPanel({
     const el = threadRef.current;
     if (!el || visibleMessages.length === 0) return;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    latestMessageRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
   }, [visibleMessages, isBusy]);
 
   // Dismiss Options sheet on outside click or Escape
@@ -250,7 +255,10 @@ export function ConversationPanel({
       className="no-print flex flex-col rounded-2xl border-2 border-[#1d2a4d]/15 bg-[#fffdf8] shadow-sm"
     >
       {/* Language Selector: single compact chip on mobile (<768px), full chips on desktop */}
-      <div className="order-2 border-t border-[#1d2a4d]/10 p-4 md:order-1 md:border-b md:border-t-0">
+      <div
+        data-testid="language-bar-block"
+        className="order-1 border-b border-[#1d2a4d]/10 p-4"
+      >
         {/* Mobile (<768px): single "Language: English ▾" chip */}
         <div className="flex flex-wrap items-center justify-between gap-2 md:hidden">
           <div className="inline-flex items-center gap-1.5">
@@ -466,12 +474,11 @@ export function ConversationPanel({
         )}
       </div>
 
-      {/* Chat Thread (shown after mic+language on mobile; hidden when empty on mobile because greeting is above mic) */}
+      {/* Chat Thread */}
       <div
         ref={threadRef}
-        className={`order-3 min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5 md:order-2 ${
-          visibleMessages.length === 0 ? 'hidden md:flex' : 'flex border-t border-[#1d2a4d]/10 md:border-t-0'
-        }`}
+        data-testid="conversation-thread-block"
+        className="order-2 flex min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5"
       >
         {visibleMessages.length === 0 ? (
           <div
@@ -496,11 +503,13 @@ export function ConversationPanel({
             )}
           </div>
         ) : (
-          visibleMessages.map((msg) => {
+          visibleMessages.map((msg, msgIdx) => {
+            const isLatestMessage = msgIdx === visibleMessages.length - 1;
             if (msg.isEditNote) {
               return (
                 <div
                   key={msg.id}
+                  ref={isLatestMessage ? latestMessageRef : undefined}
                   className={`max-w-full self-center break-words rounded-xl border border-[#1d2a4d]/20 bg-[#f6f1e7] px-4 py-2 text-center text-sm font-medium text-[#1d2a4d] transition-opacity ${
                     msg.isOptimistic ? 'opacity-75' : ''
                   }`}
@@ -521,6 +530,7 @@ export function ConversationPanel({
             return (
               <div
                 key={msg.id}
+                ref={isLatestMessage ? latestMessageRef : undefined}
                 className={`max-w-[90%] break-words rounded-2xl px-4 py-3 text-base leading-relaxed shadow-xs transition-opacity ${
                   isUser
                     ? isFailed
@@ -602,27 +612,12 @@ export function ConversationPanel({
         )}
       </div>
 
-      {/* Big Red Mic Button, Greeting (first on mobile <768px), Options Sheet & Typing Box */}
+      {/* Big Red Mic Button, Options Sheet, Status & Typing Box */}
       <div
         data-testid="mic-workspace-block"
-        className="order-1 rounded-t-2xl bg-[#f6f1e7]/55 px-4 py-5 md:order-3 md:rounded-b-2xl md:rounded-t-none md:border-t md:border-[#1d2a4d]/10"
+        className="order-3 rounded-b-2xl border-t border-[#1d2a4d]/10 bg-[#f6f1e7]/55 px-4 py-5"
       >
         <div className="flex flex-col items-center gap-3">
-          {/* Mobile-first greeting directly above the mic before conversation starts */}
-          {visibleMessages.length === 0 && (
-            <div
-              data-testid="mobile-empty-greeting"
-              dir={rtl ? 'rtl' : undefined}
-              className="mb-1 w-full rounded-xl border border-[#1d2a4d]/12 bg-[#fffdf8] px-4 py-3 text-center md:hidden"
-            >
-              <p className="text-lg font-bold text-[#1d2a4d]">
-                {ui.emptyGreeting}
-              </p>
-              <p className="mt-1 text-sm font-medium text-[#1d2a4d]/85">
-                {ui.emptyHint}
-              </p>
-            </div>
-          )}
 
           {/* Centered Big Red Mic + compact Options button beside it */}
           <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2">
