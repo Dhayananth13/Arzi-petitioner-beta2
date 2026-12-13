@@ -258,7 +258,7 @@ const EN_STRINGS: UiStrings = {
   emptyFieldsHint:
     'Details you speak (your name, village/ward, district, ID, and problem) will appear here automatically.',
   stillNeeded: 'Still needed',
-  namesSpellRight: 'Names Arzi will spell right:',
+  namesSpellRight: 'Words Arzi knows:',
   underTheHood: 'Under the hood',
   viewAllPetitionTypes: 'View all petition types',
   docTypes: { ...DOC_TYPE_LABELS },
@@ -364,7 +364,7 @@ const HI_STRINGS: UiStrings = {
   emptyFieldsHint:
     'आप जो जानकारी बोलेंगे (नाम, गाँव/वार्ड, ज़िला, नंबर और समस्या), वह यहाँ अपने आप जुड़ जाएगी।',
   stillNeeded: 'अभी चाहिए',
-  namesSpellRight: 'अर्ज़ी इन नामों को सही लिखेगी:',
+  namesSpellRight: 'अर्ज़ी ये शब्द जानती है:',
   underTheHood: 'विस्तृत जानकारी',
   viewAllPetitionTypes: 'सभी अर्ज़ी प्रकार देखें',
   docTypes: {
@@ -479,7 +479,7 @@ const TA_STRINGS: UiStrings = {
   emptyFieldsHint:
     'நீங்கள் கூறும் விவரங்கள் (பெயர், கிராமம்/வார்டு, மாவட்டம், எண், பிரச்சனை) இங்கே தானாகத் தோன்றும்.',
   stillNeeded: 'இன்னும் தேவை',
-  namesSpellRight: 'சரியாக எழுதும் பெயர்கள்:',
+  namesSpellRight: 'அர்ஸி அறிந்த சொற்கள்:',
   underTheHood: 'கூடுதல் விவரங்கள்',
   viewAllPetitionTypes: 'அனைத்து மனு வகைகளும்',
   docTypes: {
@@ -594,7 +594,7 @@ const KN_STRINGS: UiStrings = {
   emptyFieldsHint:
     'ನೀವು ಹೇಳುವ ವಿವರಗಳು (ಹೆಸರು, ಗ್ರಾಮ/ವಾರ್ಡ್, ಜಿಲ್ಲೆ, ಸಂಖ್ಯೆ ಮತ್ತು ಸಮಸ್ಯೆ) ಇಲ್ಲಿ ತಾನಾಗಿಯೇ ಕಾಣಿಸುತ್ತವೆ.',
   stillNeeded: 'ಇನ್ನೂ ಬೇಕಾಗಿದೆ',
-  namesSpellRight: 'ಸರಿಯಾಗಿ ಬರೆಯುವ ಹೆಸರುಗಳು:',
+  namesSpellRight: 'ಅರ್ಜಿ ತಿಳಿದಿರುವ ಪದಗಳು:',
   underTheHood: 'ಹೆಚ್ಚಿನ ವಿವರ',
   viewAllPetitionTypes: 'ಎಲ್ಲಾ ಅರ್ಜಿ ಪ್ರಕಾರಗಳು',
   docTypes: {
@@ -709,7 +709,7 @@ const TE_STRINGS: UiStrings = {
   emptyFieldsHint:
     'మీరు చెప్పే వివరాలు (పేరు, గ్రామం/వార్డు, జిల్లా, నంబర్, సమస్య) ఇక్కడ కనిపిస్తాయి.',
   stillNeeded: 'ఇంకా కావాలి',
-  namesSpellRight: 'సరిగ్గా రాసే పేర్లు:',
+  namesSpellRight: 'అర్జీకి తెలిసిన పదాలు:',
   underTheHood: 'అదనపు వివరాలు',
   viewAllPetitionTypes: 'అన్ని దరఖాస్తు రకాలు',
   docTypes: {
@@ -824,7 +824,7 @@ const BN_STRINGS: UiStrings = {
   emptyFieldsHint:
     'আপনি যে তথ্য বলবেন (নাম, গ্রাম/ওয়ার্ড, জেলা, নম্বর ও সমস্যা), তা এখানে দেখা যাবে।',
   stillNeeded: 'আরও প্রয়োজন',
-  namesSpellRight: 'সঠিক বানানে লেখা নাম:',
+  namesSpellRight: 'আর্জি যে শব্দগুলো জানে:',
   underTheHood: 'বিস্তারিত তথ্য',
   viewAllPetitionTypes: 'সব আবেদনের ধরন দেখুন',
   docTypes: {
@@ -938,7 +938,7 @@ const MR_STRINGS: UiStrings = {
   emptyFieldsHint:
     'तुम्ही सांगितलेली माहिती (नाव, गाव/प्रभाग, जिल्हा, क्रमांक व समस्या) येथे आपोआप दिसेल.',
   stillNeeded: 'अजून हवे',
-  namesSpellRight: 'अचूक लिहिली जाणारी नावे:',
+  namesSpellRight: 'अर्जीला माहीत असलेले शब्द:',
   underTheHood: 'अधिक माहिती',
   viewAllPetitionTypes: 'सर्व अर्जाचे प्रकार पहा',
   docTypes: {
@@ -1052,7 +1052,7 @@ const ML_STRINGS: UiStrings = {
   emptyFieldsHint:
     'നിങ്ങൾ പറയുന്ന വിവരങ്ങൾ (പേര്, ഗ്രാമം/വാർഡ്, ജില്ല, നമ്പർ, പ്രശ്നം) ഇവിടെ കാണാം.',
   stillNeeded: 'ഇനിയും വേണം',
-  namesSpellRight: 'ശരിയായി എഴുതുന്ന പേരുകൾ:',
+  namesSpellRight: 'അർസിക്ക് അറിയാവുന്ന വാക്കുകൾ:',
   underTheHood: 'കൂടുതൽ വിവരങ്ങൾ',
   viewAllPetitionTypes: 'എല്ലാ അപേക്ഷാ തരങ്ങളും',
   docTypes: { ...DOC_TYPE_LABELS },
@@ -1153,7 +1153,7 @@ const GU_STRINGS: UiStrings = {
   emptyFieldsHint:
     'તમે બોલેલી વિગતો (નામ, ગામ/વોર્ડ, જિલ્લો, નંબર અને સમસ્યા) અહીં આપમેળે દેખાશે.',
   stillNeeded: 'હજુ જરૂરી',
-  namesSpellRight: 'સાચી જોડણી સાથેના નામો:',
+  namesSpellRight: 'અરજી જે શબ્દો જાણે છે:',
   underTheHood: 'વધુ માહિતી',
   viewAllPetitionTypes: 'બધા અરજી પ્રકારો જુઓ',
   docTypes: { ...DOC_TYPE_LABELS },
@@ -1254,7 +1254,7 @@ const PA_STRINGS: UiStrings = {
   emptyFieldsHint:
     'ਤੁਹਾਡੇ ਬੋਲੇ ਵੇਰਵੇ (ਨਾਂ, ਪਿੰਡ/ਵਾਰਡ, ਜ਼ਿਲ੍ਹਾ, ਨੰਬਰ ਅਤੇ ਸਮੱਸਿਆ) ਇੱਥੇ ਆਪਣੇ ਆਪ ਦਿਸਣਗੇ।',
   stillNeeded: 'ਹੋਰ ਲੋੜੀਂਦਾ',
-  namesSpellRight: 'ਸਹੀ ਸਪੈਲਿੰਗ ਵਾਲੇ ਨਾਂ:',
+  namesSpellRight: 'ਅਰਜ਼ੀ ਜਿਨ੍ਹਾਂ ਸ਼ਬਦਾਂ ਨੂੰ ਜਾਣਦੀ ਹੈ:',
   underTheHood: 'ਹੋਰ ਵੇਰਵੇ',
   viewAllPetitionTypes: 'ਸਾਰੀਆਂ ਅਰਜ਼ੀਆਂ ਦੀਆਂ ਕਿਸਮਾਂ',
   docTypes: { ...DOC_TYPE_LABELS },
@@ -1452,7 +1452,7 @@ const UR_STRINGS: UiStrings = {
   stampReady: 'دستخط کے لیے تیار',
   stampDraft: 'مسودہ',
   stillNeeded: 'مزید درکار ہے',
-  namesSpellRight: 'درست املا کے ساتھ نام:',
+  namesSpellRight: 'الفاظ جو عرضی جانتی ہے:',
   underTheHood: 'تفصیلات',
   viewAllPetitionTypes: 'تمام درخواست کی اقسام دیکھیں',
   formalApplicationTitle: 'باضابطہ درخواست',

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Radio, X } from 'lucide-react';
 import {
   AppSettings,
   LANGUAGE_OPTIONS,
@@ -11,6 +11,7 @@ import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 interface SettingsModalProps {
   open: boolean;
   settings: AppSettings;
+  activeEngineLabel?: string;
   onSave: (next: AppSettings) => void;
   onClose: () => void;
 }
@@ -18,6 +19,7 @@ interface SettingsModalProps {
 export function SettingsModal({
   open,
   settings,
+  activeEngineLabel,
   onSave,
   onClose,
 }: SettingsModalProps) {
@@ -57,7 +59,7 @@ export function SettingsModal({
       >
         <div className="flex items-center justify-between border-b border-[#1d2a4d]/10 pb-3">
           <h2 id="settings-title" className="font-heading text-xl font-bold text-[#1d2a4d]">
-            Settings · सेटिंग्स
+            Settings
           </h2>
           <button
             type="button"
@@ -72,12 +74,23 @@ export function SettingsModal({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {/* Speech Engine */}
           <div>
-            <label
-              htmlFor="speech-engine-select"
-              className="block text-sm font-bold text-[#1d2a4d]"
-            >
-              Speech engine
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="speech-engine-select"
+                className="block text-sm font-bold text-[#1d2a4d]"
+              >
+                Speech engine
+              </label>
+              {activeEngineLabel && (
+                <span
+                  data-testid="speech-engine-pill"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1d2a4d]/85"
+                >
+                  <Radio className="h-3.5 w-3.5 text-[#b3261e]" aria-hidden="true" />
+                  <span>{activeEngineLabel}</span>
+                </span>
+              )}
+            </div>
             <select
               id="speech-engine-select"
               value={draft.speechEngine}
@@ -115,7 +128,7 @@ export function SettingsModal({
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm font-medium text-[#1d2a4d]"
             >
               <option value="auto">
-                Auto (State language for state offices, English for central)
+                Auto (Selected language, or state language when state office is known)
               </option>
               {LANGUAGE_OPTIONS.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -128,7 +141,7 @@ export function SettingsModal({
           </div>
 
           {/* Speak Replies Toggle */}
-          <div className="flex items-center justify-between rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] px-4 py-3">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] px-4 py-3">
             <div>
               <div
                 id="speak-replies-label"
@@ -138,9 +151,9 @@ export function SettingsModal({
               </div>
               <div
                 id="speak-replies-desc"
-                className="text-xs text-[#1d2a4d]/70"
+                className="mt-0.5 text-sm text-[#1d2a4d]/85"
               >
-                Reads Arzi&apos;s questions aloud using voice synthesis
+                Reads Arzi&apos;s questions aloud using natural voice
               </div>
             </div>
             <button
@@ -152,13 +165,52 @@ export function SettingsModal({
               onClick={() =>
                 setDraft({ ...draft, speakReplies: !draft.speakReplies })
               }
-              className={`min-h-[40px] min-w-[68px] rounded-full px-3 text-xs font-bold transition-colors ${
+              className={`min-h-[40px] min-w-[68px] shrink-0 rounded-full px-3 text-sm font-bold transition-colors ${
                 draft.speakReplies
                   ? 'bg-[#166534] text-white'
                   : 'bg-[#1d2a4d]/20 text-[#1d2a4d]'
               }`}
             >
               {draft.speakReplies ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {/* Helper / Demo View Toggle */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] px-4 py-3">
+            <div>
+              <div
+                id="helper-demo-view-label"
+                className="text-sm font-bold text-[#1d2a4d]"
+              >
+                Helper / Demo view
+              </div>
+              <div
+                id="helper-demo-view-desc"
+                className="mt-0.5 text-sm text-[#1d2a4d]/85"
+              >
+                Shows &ldquo;Under the hood&rdquo; routing and technical details on the case file
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-testid="helper-demo-view-toggle"
+              aria-checked={Boolean(draft.helperDemoView)}
+              aria-labelledby="helper-demo-view-label"
+              aria-describedby="helper-demo-view-desc"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  helperDemoView: !draft.helperDemoView,
+                })
+              }
+              className={`min-h-[40px] min-w-[68px] shrink-0 rounded-full px-3 text-sm font-bold transition-colors ${
+                draft.helperDemoView
+                  ? 'bg-[#166534] text-white'
+                  : 'bg-[#1d2a4d]/20 text-[#1d2a4d]'
+              }`}
+            >
+              {draft.helperDemoView ? 'ON' : 'OFF'}
             </button>
           </div>
 

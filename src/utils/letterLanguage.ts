@@ -271,8 +271,8 @@ export interface ResolveLetterLanguageParams {
 
 /**
  * Resolves the state official language button shown next to "English" in the
- * Letter Language toggle. Falls back to the user's spoken language if the state
- * isn't known yet (and Hindi if the user is speaking English with no state yet).
+ * Letter Language toggle. Falls back to the user's selected/spoken language
+ * (never defaults to Hindi when English is selected).
  */
 export function resolveStateToggleLanguage(
   params: ResolveLetterLanguageParams
@@ -285,17 +285,14 @@ export function resolveStateToggleLanguage(
   if (detectedStateLang && detectedStateLang !== 'en') {
     return detectedStateLang;
   }
-  if (params.spokenLanguage && params.spokenLanguage !== 'en') {
-    return params.spokenLanguage;
-  }
-  return 'hi';
+  return params.spokenLanguage || 'en';
 }
 
 /**
  * Resolves the automatic default letter language:
  * - Central government petitions (CPGRAMS, central RTI, Union ministries, etc.) -> 'en'
  * - State offices -> State's official language (based on state/district mentioned)
- * - If state isn't known yet -> user's spoken language
+ * - If state isn't known yet -> user's selected/spoken language (defaults to English, never Hindi unless Hindi is selected)
  */
 export function resolveDefaultLetterLanguage(
   params: ResolveLetterLanguageParams
@@ -320,7 +317,7 @@ export function resolveDefaultLetterLanguage(
     return stateLang;
   }
 
-  return params.spokenLanguage || 'hi';
+  return params.spokenLanguage || 'en';
 }
 
 /**

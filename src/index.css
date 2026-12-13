@@ -144,6 +144,21 @@
   animation-delay: 0.48s;
 }
 
+@keyframes arzi-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.arzi-fade-in {
+  animation: arzi-fade-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* High-contrast keyboard focus ring for WCAG 2.1 AA navigation */
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 3px solid var(--stamp-red);
@@ -158,6 +173,7 @@
 
   .arzi-progress-bar,
   .arzi-wave-bar,
+  .arzi-fade-in,
   .animate-pulse,
   .animate-spin {
     animation: none !important;

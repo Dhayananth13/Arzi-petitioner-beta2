@@ -159,6 +159,7 @@ export interface AppSettings {
   geminiModel: string;
   letterLanguage: LetterLanguageSetting;
   speakReplies: boolean;
+  helperDemoView?: boolean;
 }
 
 export interface HealthStatus {

@@ -272,16 +272,19 @@ export function HeroShowcase({
             </button>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-white/20 pt-4 text-xs font-semibold text-white/95 sm:text-sm">
+          <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-white/20 pt-4 text-sm font-semibold text-white">
             <span>{ui.heroTrust1}</span>
-            <span aria-hidden="true" className="text-white/55">·</span>
+            <span aria-hidden="true" className="text-white/70">·</span>
             <span>{ui.heroTrust2}</span>
-            <span aria-hidden="true" className="text-white/55">·</span>
+            <span aria-hidden="true" className="text-white/70">·</span>
             <span>{ui.heroTrust3}</span>
           </div>
         </div>
 
-        <div className="relative h-[240px] overflow-hidden bg-[#F54D34] sm:h-[280px] lg:col-span-5 lg:h-auto lg:min-h-[320px]">
+        <div
+          data-testid="hero-media-box"
+          className="relative h-[34vh] max-h-[40svh] overflow-hidden bg-[#F54D34] md:h-[280px] md:max-h-none lg:col-span-5 lg:h-auto lg:min-h-[320px]"
+        >
           <div className="h-full w-full overflow-hidden lg:absolute lg:inset-0">
             {hasHeroVideo && !reducedMotion ? (
               <video
@@ -426,7 +429,7 @@ export function StorySections({
             </div>
             <dl className="mt-5 grid grid-cols-3 gap-2 border-t border-[#1d2a4d]/10 pt-4 text-center sm:gap-3">
               <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
-                <dt className="text-[0.6875rem] font-bold uppercase leading-tight text-[#1d2a4d]/70">
+                <dt className="text-xs font-bold leading-snug text-[#1d2a4d]/85">
                   Non-literate adults
                 </dt>
                 <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">
@@ -434,7 +437,7 @@ export function StorySections({
                 </dd>
               </div>
               <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
-                <dt className="text-[0.6875rem] font-bold uppercase leading-tight text-[#1d2a4d]/70">
+                <dt className="text-xs font-bold leading-snug text-[#1d2a4d]/85">
                   Social pensioners
                 </dt>
                 <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">
@@ -442,7 +445,7 @@ export function StorySections({
                 </dd>
               </div>
               <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
-                <dt className="text-[0.6875rem] font-bold uppercase leading-tight text-[#1d2a4d]/70">
+                <dt className="text-xs font-bold leading-snug text-[#1d2a4d]/85">
                   CPGRAMS / yr
                 </dt>
                 <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">

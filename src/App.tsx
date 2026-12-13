@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Volume2 } from 'lucide-react';
 import { Header } from './components/Header';
 import { ConversationPanel } from './components/ConversationPanel';
 import { CaseCard } from './components/CaseCard';
@@ -84,6 +85,7 @@ import {
   detectLanguageFromText,
   extractOfflineFieldsFromUtterance,
   getOffTopicReply,
+  getValidationBreakdown,
   isOffTopicUtterance,
   NormalizedTurnResult,
 } from './utils/caseEngine';
@@ -186,6 +188,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   geminiModel: 'gemini-3.5-flash-lite',
   letterLanguage: 'auto',
   speakReplies: true,
+  helperDemoView: false,
 };
 
 function loadSettings(): AppSettings {
@@ -224,6 +227,7 @@ function loadSettings(): AppSettings {
         typeof parsed.speakReplies === 'boolean'
           ? parsed.speakReplies
           : DEFAULT_SETTINGS.speakReplies,
+      helperDemoView: Boolean(parsed.helperDemoView),
     };
     return merged;
   } catch {
@@ -369,7 +373,7 @@ export default function App() {
         docType: caseState?.doc_type,
         authority: caseState?.authority,
         fields: caseState?.fields,
-        spokenLanguage: selectedLanguages[0] || 'hi',
+        spokenLanguage: selectedLanguages[0] || 'en',
         userTexts: userTextsForLetterLang,
       }),
     [
@@ -402,7 +406,7 @@ export default function App() {
       docType: caseState?.doc_type,
       authority: caseState?.authority,
       fields: caseState?.fields,
-      spokenLanguage: selectedLanguages[0] || 'hi',
+      spokenLanguage: selectedLanguages[0] || 'en',
       userTexts: userTextsForLetterLang,
     });
   }, [
@@ -426,6 +430,11 @@ export default function App() {
             userTextsForLetterLang
           )
         : null,
+    [caseState, userTextsForLetterLang]
+  );
+
+  const mobileProgressValidation = useMemo(
+    () => getValidationBreakdown(caseState, userTextsForLetterLang),
     [caseState, userTextsForLetterLang]
   );
 
@@ -461,6 +470,8 @@ export default function App() {
   const lastCommittedLetterRef = useRef<string>('');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const conversationPanelRef = useRef<HTMLDivElement | null>(null);
+  const caseCardRef = useRef<HTMLDivElement | null>(null);
+  const letterCardRef = useRef<HTMLDivElement | null>(null);
 
   const wakeListenerRef = useRef<{ stop: () => void } | null>(null);
   const wakeTriggerTimerRef = useRef<number | null>(null);
@@ -691,6 +702,29 @@ export default function App() {
       block: 'start',
     });
   };
+
+  const scrollToCaseFile = useCallback(() => {
+    caseCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const handleHeroStartSpeaking = useCallback(() => {
+    scrollToConversation();
+    if (isSpeakingRef.current) {
+      if (letterReaderControllerRef.current) {
+        letterReaderControllerRef.current.stop();
+        letterReaderControllerRef.current = null;
+      } else {
+        stopSpeaking();
+      }
+      isSpeakingRef.current = false;
+      setIsSpeaking(false);
+      setLetterReaderState(null);
+    }
+    if (!isRecordingRef.current && !isBusyRef.current) {
+      startEffortIfNeeded();
+      void startMicListeningRef.current();
+    }
+  }, [startEffortIfNeeded]);
 
   useEffect(() => {
     let active = true;
@@ -1389,7 +1423,7 @@ export default function App() {
               docType: currentCaseState?.doc_type,
               authority: currentCaseState?.authority,
               fields: currentCaseState?.fields,
-              spokenLanguage: activeLanguages[0] || 'hi',
+              spokenLanguage: activeLanguages[0] || 'en',
               userTexts: allUserTextsForLang,
             }));
       const preTurnLetterMeta = getLetterLanguageMeta(preTurnLetterLang);
@@ -4726,6 +4760,14 @@ export default function App() {
     );
   }
 
+  const isMobileLetterReady = Boolean(
+    caseState?.ready && caseState.letter.trim()
+  );
+  const showMobileProgressBar =
+    isRecording || isBusy || messages.length > 0 || Boolean(caseState);
+  const mobileFilledCount = mobileProgressValidation.requiredFilled.length;
+  const mobileTotalCount = Math.max(1, mobileProgressValidation.requiredTotal);
+
   return (
     <div className="min-h-screen flex flex-col overflow-x-hidden">
       <a
@@ -4736,7 +4778,6 @@ export default function App() {
       </a>
       <Header
         language={currentLanguage}
-        activeEngineLabel={activeEngineLabel}
         isDemoRunning={isDemoRunning}
         applicationsCount={applications.length}
         canInstallPwa={isInstallable}
@@ -4752,12 +4793,14 @@ export default function App() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6"
+        className={`mx-auto w-full max-w-7xl flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6 ${
+          showMobileProgressBar ? 'pb-24 md:pb-6' : ''
+        }`}
       >
         <HeroShowcase
           language={currentLanguage}
           rotateHeading={currentLanguage === 'en' && !languageLocked}
-          onStartSpeaking={scrollToWorkspace}
+          onStartSpeaking={handleHeroStartSpeaking}
           onRunDemo={handleRunDemo}
         />
 
@@ -4822,51 +4865,56 @@ export default function App() {
           </div>
 
           <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
-            <CaseCard
-              language={currentLanguage}
-              caseState={caseState}
-              dictionaryContext={dictionaryContext}
-              userTexts={userTextsForLetterLang}
-              effortLine={underHoodEffortLine}
-              saralMode={saralMode}
-            />
-            <LetterCard
-              letter={caseState?.letter || ''}
-              summarySpoken={caseState?.summary_spoken || ''}
-              plainSummaryText={plainSummaryForCard}
-              replyLanguage={
-                caseState?.reply_language ||
-                LANGUAGE_OPTIONS_BY_CODE.get(currentLanguage)?.bcp47 ||
-                'en-IN'
-              }
-              selectedLanguage={currentLanguage}
-              activeLetterLanguage={activeLetterLanguage}
-              stateOfficialLanguage={stateOfficialLanguage}
-              isOfflineEnglishFallback={Boolean(caseState?.isOfflineEnglishFallback)}
-              isTranslatingLetter={isTranslatingLetter}
-              needsCscVerificationNote={Boolean(resolvedRouting?.needsCscVerificationNote)}
-              letterSource={caseState?.letterSource}
-              isReady={Boolean(caseState?.ready)}
-              isVoiceEditing={isVoiceEditing}
-              isRefiningEdit={isRefiningEdit}
-              isBusy={isBusy}
-              externalSelection={externalLetterSelection}
-              effortSnapshot={readyEffortSnapshot}
-              saralMode={saralMode}
-              readerState={letterReaderState}
-              audioUnavailableNotice={audioUnavailableNotice}
-              onChangeLetter={handleManualLetterChange}
-              onSelectLetterLanguage={(lang) => {
-                void handleSelectLetterLanguage(lang);
-              }}
-              onReadAloud={handleReadLetterAloud}
-              onReadSummary={handleReadSummaryAloud}
-              onPauseReading={handlePauseLetterReading}
-              onResumeReading={handleResumeLetterReading}
-              onStopReading={handleStopLetterReading}
-              onToggleVoiceEdit={handleToggleVoiceEdit}
-              onRecordSubmitted={handleRecordSubmitted}
-            />
+            <div ref={caseCardRef} className="scroll-mt-24">
+              <CaseCard
+                language={currentLanguage}
+                caseState={caseState}
+                dictionaryContext={dictionaryContext}
+                userTexts={userTextsForLetterLang}
+                effortLine={underHoodEffortLine}
+                saralMode={saralMode}
+                helperDemoView={Boolean(settings.helperDemoView)}
+              />
+            </div>
+            <div ref={letterCardRef} className="scroll-mt-24">
+              <LetterCard
+                letter={caseState?.letter || ''}
+                summarySpoken={caseState?.summary_spoken || ''}
+                plainSummaryText={plainSummaryForCard}
+                replyLanguage={
+                  caseState?.reply_language ||
+                  LANGUAGE_OPTIONS_BY_CODE.get(currentLanguage)?.bcp47 ||
+                  'en-IN'
+                }
+                selectedLanguage={currentLanguage}
+                activeLetterLanguage={activeLetterLanguage}
+                stateOfficialLanguage={stateOfficialLanguage}
+                isOfflineEnglishFallback={Boolean(caseState?.isOfflineEnglishFallback)}
+                isTranslatingLetter={isTranslatingLetter}
+                needsCscVerificationNote={Boolean(resolvedRouting?.needsCscVerificationNote)}
+                letterSource={caseState?.letterSource}
+                isReady={Boolean(caseState?.ready)}
+                isVoiceEditing={isVoiceEditing}
+                isRefiningEdit={isRefiningEdit}
+                isBusy={isBusy}
+                externalSelection={externalLetterSelection}
+                effortSnapshot={readyEffortSnapshot}
+                saralMode={saralMode}
+                readerState={letterReaderState}
+                audioUnavailableNotice={audioUnavailableNotice}
+                onChangeLetter={handleManualLetterChange}
+                onSelectLetterLanguage={(lang) => {
+                  void handleSelectLetterLanguage(lang);
+                }}
+                onReadAloud={handleReadLetterAloud}
+                onReadSummary={handleReadSummaryAloud}
+                onPauseReading={handlePauseLetterReading}
+                onResumeReading={handleResumeLetterReading}
+                onStopReading={handleStopLetterReading}
+                onToggleVoiceEdit={handleToggleVoiceEdit}
+                onRecordSubmitted={handleRecordSubmitted}
+              />
+            </div>
             {caseState?.ready && caseState.letter.trim() && (
               <WhereToSubmitCard
                 caseState={caseState}
@@ -4881,10 +4929,50 @@ export default function App() {
         </div>
 
         <StorySections
-          onStartSpeaking={scrollToWorkspace}
+          onStartSpeaking={handleHeroStartSpeaking}
           onRunDemo={handleRunDemo}
         />
       </main>
+
+      {/* Mobile (<768px) Sticky Live Progress Bar */}
+      {showMobileProgressBar && (
+        <div className="no-print fixed inset-x-3 bottom-3 z-40 md:hidden">
+          {isMobileLetterReady ? (
+            <button
+              type="button"
+              data-testid="mobile-live-progress-bar"
+              data-progress-state="ready"
+              onClick={() => {
+                handleReadSummaryAloud();
+                letterCardRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'nearest',
+                });
+              }}
+              className="arzi-fade-in flex min-h-[50px] w-full items-center justify-between gap-3 rounded-2xl border-2 border-white/80 bg-[#166534] px-4 py-2.5 text-sm font-bold text-white shadow-xl transition-transform active:scale-[0.99]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Letter ready · Listen</span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 opacity-90" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="mobile-live-progress-bar"
+              data-progress-state="progress"
+              onClick={scrollToCaseFile}
+              className="arzi-fade-in flex min-h-[50px] w-full items-center justify-between gap-3 rounded-2xl border-2 border-white/80 bg-[#1d2a4d] px-4 py-2.5 text-sm font-bold text-white shadow-xl transition-transform active:scale-[0.99]"
+            >
+              <span className="tabular-nums">
+                Case file · {mobileFilledCount}/{mobileTotalCount} ✓ · Ready soon
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 opacity-90" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       <ApplicationsDrawer
         open={applicationsOpen}
@@ -4903,6 +4991,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
+        activeEngineLabel={activeEngineLabel}
         onSave={handleSaveSettings}
         onClose={() => setSettingsOpen(false)}
       />

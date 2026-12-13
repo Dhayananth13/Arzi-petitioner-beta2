@@ -57,7 +57,7 @@ export function WhereToSubmitCard({
           >
             {ui.whereToSubmitTitle}
           </h3>
-          <p className="text-xs font-medium text-[#1d2a4d]/70">
+          <p className="mt-0.5 text-sm font-medium text-[#1d2a4d]/85">
             {localizedDocLabel} · {ui.whereToSubmitSubtitle}
           </p>
         </div>
@@ -76,20 +76,20 @@ export function WhereToSubmitCard({
       {/* Office + Place + What to carry + Online filing */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-xl bg-[#f6f1e7]/80 p-3.5">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
-            <Building2 className="h-3.5 w-3.5 text-[#1d2a4d]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-sm font-bold text-[#1d2a4d]/85">
+            <Building2 className="h-4 w-4 text-[#1d2a4d]" aria-hidden="true" />
             <span dir={rtl ? 'rtl' : undefined}>{ui.officeToSubmitTo}</span>
           </div>
           <p
             data-testid="submission-office-title"
-            className="mt-1 text-sm font-bold text-[#1d2a4d]"
+            className="mt-1 text-base font-bold text-[#1d2a4d]"
           >
             {guidance.officeTitle}
           </p>
           {guidance.departmentName && (
             <p
               data-testid="submission-department-name"
-              className="mt-0.5 text-xs font-semibold text-[#1d2a4d]/80"
+              className="mt-0.5 text-sm font-semibold text-[#1d2a4d]/90"
             >
               {guidance.departmentName}
             </p>
@@ -97,14 +97,14 @@ export function WhereToSubmitCard({
           {guidance.throughChannel && (
             <p
               data-testid="submission-through-channel"
-              className="mt-1 text-xs font-medium text-[#1d2a4d]/80"
+              className="mt-1 text-sm font-medium text-[#1d2a4d]/90"
             >
               <span className="font-bold">{ui.throughLabel}</span> {guidance.throughChannel}
             </p>
           )}
           {!guidance.isUnknownOffice &&
             guidance.fullAddressedOffice !== guidance.officeTitle && (
-              <p className="mt-1 text-xs text-[#1d2a4d]/75">
+              <p className="mt-1 text-sm text-[#1d2a4d]/85">
                 {ui.addressedAsLabel} {guidance.fullAddressedOffice}
               </p>
             )}
@@ -113,7 +113,7 @@ export function WhereToSubmitCard({
             guidance.cscConfirmationNote && (
               <p
                 data-testid="submission-csc-note"
-                className="mt-1.5 rounded-lg border border-amber-700/25 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-950"
+                className="mt-1.5 rounded-lg border border-amber-700/25 bg-amber-50 px-2.5 py-1.5 text-sm font-semibold text-amber-950"
               >
                 {guidance.cscConfirmationNote}
               </p>
@@ -121,8 +121,8 @@ export function WhereToSubmitCard({
         </div>
 
         <div className="rounded-xl bg-[#f6f1e7]/80 p-3.5">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
-            <MapPin className="h-3.5 w-3.5 text-[#b3261e]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-sm font-bold text-[#1d2a4d]/85">
+            <MapPin className="h-4 w-4 text-[#b3261e]" aria-hidden="true" />
             <span dir={rtl ? 'rtl' : undefined}>{ui.whereToFindIt}</span>
           </div>
           <p
@@ -134,8 +134,8 @@ export function WhereToSubmitCard({
         </div>
 
         <div className="rounded-xl border border-[#1d2a4d]/12 bg-white p-3.5 sm:col-span-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
-            <FileCheck2 className="h-3.5 w-3.5 text-[#166534]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-sm font-bold text-[#1d2a4d]/85">
+            <FileCheck2 className="h-4 w-4 text-[#166534]" aria-hidden="true" />
             <span dir={rtl ? 'rtl' : undefined}>{ui.whatToCarry}</span>
           </div>
           <ul
@@ -149,8 +149,8 @@ export function WhereToSubmitCard({
         </div>
 
         <div className="rounded-xl border border-[#1d2a4d]/12 bg-white p-3.5 sm:col-span-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
-            <Globe className="h-3.5 w-3.5 text-[#1d2a4d]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-sm font-bold text-[#1d2a4d]/85">
+            <Globe className="h-4 w-4 text-[#1d2a4d]" aria-hidden="true" />
             <span dir={rtl ? 'rtl' : undefined}>{ui.fileOnline}</span>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
@@ -160,13 +160,13 @@ export function WhereToSubmitCard({
                 href={guidance.onlinePortal.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#1d2a4d]/25 bg-[#f6f1e7] px-3 py-1.5 text-xs font-bold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#ede5d5]"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1d2a4d]/25 bg-[#f6f1e7] px-3 py-1.5 text-sm font-bold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#ede5d5]"
               >
                 <span>{guidance.onlinePortal.name}</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
               </a>
             )}
-            <p className="text-sm text-[#1d2a4d]/85">{guidance.onlineNote}</p>
+            <p className="text-sm font-medium text-[#1d2a4d]/90">{guidance.onlineNote}</p>
           </div>
         </div>
       </div>
@@ -180,10 +180,10 @@ export function WhereToSubmitCard({
           dir={rtl ? 'rtl' : undefined}
           className="flex flex-wrap items-baseline justify-between gap-2"
         >
-          <div className="text-xs font-bold uppercase tracking-wider text-[#1d2a4d]">
+          <div className="text-sm font-bold text-[#1d2a4d]">
             {ui.checklistTitle} ({completedCount}/{SUBMISSION_CHECKLIST_ITEMS.length})
           </div>
-          <p className="text-xs font-medium text-[#1d2a4d]/70">
+          <p className="text-sm font-medium text-[#1d2a4d]/85">
             {ui.checklistVoiceHint}
           </p>
         </div>
