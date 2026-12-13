@@ -1,6 +1,9 @@
 import { Play, RotateCcw, Settings, Radio, FolderOpen, Download } from 'lucide-react';
+import { LanguageCode, isUrduLanguage } from '../types';
+import { getUiStrings } from '../utils/uiStrings';
 
 interface HeaderProps {
+  language?: LanguageCode;
   activeEngineLabel: string;
   isDemoRunning: boolean;
   applicationsCount: number;
@@ -13,6 +16,7 @@ interface HeaderProps {
 }
 
 export function Header({
+  language = 'en',
   activeEngineLabel,
   isDemoRunning,
   applicationsCount,
@@ -23,6 +27,9 @@ export function Header({
   onOpenSettings,
   onInstallPwa,
 }: HeaderProps) {
+  const ui = getUiStrings(language);
+  const rtl = isUrduLanguage(language);
+
   return (
     <div className="no-print">
       <header className="border-b-2 border-[#1d2a4d]/15 bg-[#fffdf8]/95 backdrop-blur-sm">
@@ -43,8 +50,12 @@ export function Header({
                 <span>{activeEngineLabel}</span>
               </button>
             </div>
-            <p className="mt-0.5 text-sm font-medium text-[#1d2a4d]/80 sm:text-base">
-              बोलिए, अर्ज़ी हम लिखेंगे · Speak it. We&apos;ll write it.
+            <p
+              data-testid="header-tagline"
+              dir={rtl ? 'rtl' : undefined}
+              className="mt-0.5 text-sm font-medium text-[#1d2a4d]/80 sm:text-base"
+            >
+              {ui.tagline}
             </p>
           </div>
 
@@ -57,7 +68,7 @@ export function Header({
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#F54D34] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#dc3f28] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
               >
                 <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Install Arzi</span>
+                <span dir={rtl ? 'rtl' : undefined}>{ui.installArzi}</span>
               </button>
             )}
 
@@ -67,7 +78,9 @@ export function Header({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#b3261e] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#961f18] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
               <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-              <span>{isDemoRunning ? 'Replay Demo' : 'Demo'}</span>
+              <span dir={rtl ? 'rtl' : undefined}>
+                {isDemoRunning ? ui.replayDemo : ui.demo}
+              </span>
             </button>
 
             <button
@@ -77,7 +90,7 @@ export function Header({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
               <FolderOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>My applications</span>
+              <span dir={rtl ? 'rtl' : undefined}>{ui.myApplications}</span>
               {applicationsCount > 0 && (
                 <span className="inline-flex min-w-[22px] items-center justify-center rounded-full bg-[#1d2a4d] px-1.5 py-0.5 text-xs font-bold text-white">
                   {applicationsCount}
@@ -92,7 +105,7 @@ export function Header({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
               <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Start new petition</span>
+              <span dir={rtl ? 'rtl' : undefined}>{ui.startNewPetition}</span>
             </button>
 
             <button
@@ -101,7 +114,7 @@ export function Header({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
               <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Settings</span>
+              <span dir={rtl ? 'rtl' : undefined}>{ui.settings}</span>
             </button>
           </div>
         </div>

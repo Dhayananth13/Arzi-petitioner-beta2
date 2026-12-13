@@ -111,7 +111,7 @@ const LANGUAGE_NAME_PATTERNS: ReadonlyArray<{ code: LanguageCode; pattern: strin
 ];
 
 const SWITCH_INTENT_REGEX =
-  /\b(switch\s+(?:to|language\s+to)?|change\s+(?:language\s+)?to|speak\s+(?:in)?|talk\s+(?:in)?|use|bolo|boliye|bolna|bolun|baat\s+karo|baat\s+kijiye|pesu|pesunga|pesungal|maatnadu|matnadu|matadi|cheppu|cheppandi|parayu|parayoo|bola|kaha|kahantu|kotha\s+bolo|mein\s+bolo|me\s+bolo|mein\s+boliye|me\s+baat|la\s+pesu|la\s+pesunga|alli\s+matadi|lo\s+cheppandi|te\s+bolo)\b|(?:में\s*(?:बोलो|बोलिए|बात|बदलो)|भाषा\s*बदलो|ல்\s*(?:பேசு|பேசுங்கள்)|மொழி\s*மாற்று|য়\s*(?:বলো|বলুন)|లో\s*(?:మాట్లాడు|చెప్పు)|त\s*(?:बोला|बोल)|ದಲ್ಲಿ\s*(?:ಮಾತನಾಡಿ|ಹೇಳಿ)|ത്തിൽ\s*(?:സംസാരിക്കൂ|പറയൂ)|માં\s*(?:બોલો|વાત)|ਵਿੱਚ\s*(?:ਬੋਲੋ|ਗੱਲ)|ରେ\s*(?:କୁହ|କୁହନ୍ତୁ)|ত\s*(?:কওক|কথা)|میں\s*(?:بولو|بولیں|بات))/i;
+  /(?:^|[\s-])(switch\s+(?:to|language\s+to)?|change\s+(?:language\s+)?to|speak\s+(?:in)?|talk\s+(?:in)?|use|bolo|boliye|bolna|bolun|baat\s+karo|baat\s+kijiye|pesu|pesunga|pesungal|maatnadu|matnadu|matadi|cheppu|cheppandi|parayu|parayoo|bola|kaha|kahantu|kotha\s+bolo|mein\s+bolo|me\s+bolo|mein\s+boliye|me\s+baat|la\s+pesu(?:nga|ngal)?|alli\s+matad(?:i|u)|lo\s+chepp(?:u|andi)|te\s+bolo)\b|(?:में\s*(?:बोलो|बोलिए|बात|बदलो)|भाषा\s*बदलो|ல்\s*(?:பேசு|பேசுங்கள்)|மொழி\s*மாற்று|য়\s*(?:বলো|বলুন)|లో\s*(?:మాట్లాడు|చెప్పు)|त\s*(?:बोला|बोल)|ದಲ್ಲಿ\s*(?:ಮಾತನಾಡಿ|ಹೇಳಿ)|ത്തിൽ\s*(?:സംസാരിക്കൂ|പറയൂ)|માં\s*(?:બોલો|વાત)|ਵਿੱਚ\s*(?:ਬੋਲੋ|ਗੱਲ)|ରେ\s*(?:କୁହ|କୁହନ୍ତୁ)|ত\s*(?:কওক|কথা)|میں\s*(?:بولو|بولیں|بات))/i;
 
 /**
  * Detects explicit user requests to switch the conversation language,
@@ -161,9 +161,12 @@ export interface LanguageLockTurnDecision {
  *    - Only if 2 turns IN A ROW are clearly in another language (6+ words each, high confidence),
  *      return action: 'ask_switch' so Arzi asks "Should I switch to Tamil?" first.
  */
+export const LANGUAGE_DETECT_MIN_CONFIDENCE = 0.65;
+
 export function evaluateLanguageLockTurn(
   state: LanguageLockState,
-  text: string
+  text: string,
+  recognitionConfidence?: number | null
 ): LanguageLockTurnDecision {
   // 1. Explicit language switch command always wins (even if locked or short like "switch to Tamil")
   const explicitTarget = parseExplicitLanguageSwitchCommand(text);
@@ -180,7 +183,21 @@ export function evaluateLanguageLockTurn(
     };
   }
 
-  // 2. Never run language detection on messages shorter than 4 words
+  // 2. Ignore low-confidence voice transcripts for language detection
+  if (
+    typeof recognitionConfidence === 'number' &&
+    Number.isFinite(recognitionConfidence) &&
+    recognitionConfidence > 0 &&
+    recognitionConfidence < LANGUAGE_DETECT_MIN_CONFIDENCE
+  ) {
+    return {
+      action: 'keep',
+      targetLang: state.currentLang,
+      nextState: { ...state },
+    };
+  }
+
+  // 3. Never run language detection on messages shorter than 4 words
   const wordCount = countWords(text);
   if (wordCount < 4) {
     return {
@@ -199,7 +216,7 @@ export function evaluateLanguageLockTurn(
     };
   }
 
-  // 3. Unlocked: lock on first real message (6+ words, high confidence)
+  // 4. Unlocked: lock on first real message (6+ words, high confidence)
   if (!state.locked) {
     if (detected.wordCount >= 6 && detected.confidence === 'high') {
       return {
@@ -225,7 +242,7 @@ export function evaluateLanguageLockTurn(
     };
   }
 
-  // 4. Locked: never auto-switch silently
+  // 5. Locked: never auto-switch silently
   if (detected.lang === state.currentLang) {
     return {
       action: 'keep',
@@ -291,31 +308,31 @@ export function buildLanguageSwitchQuestion(
 
   switch (currentLang) {
     case 'hi':
-      return `क्या मैं ${nativeName} (${nameEn}) में बात करूँ?`;
+      return `क्या मैं ${nativeName} में बदल दूँ?`;
     case 'ta':
-      return `நான் ${nativeName} (${nameEn}) மொழிக்கு மாறவா?`;
+      return `நான் ${nativeName} மொழிக்கு மாறவா?`;
     case 'bn':
-      return `আমি কি ${nativeName} (${nameEn}) ভাষায় কথা বলব?`;
+      return `আমি কি ${nativeName} ভাষায় বদলে দেব?`;
     case 'te':
-      return `నేను ${nativeName} (${nameEn}) భాషలోకి మారాలా?`;
+      return `నేను ${nativeName} భాషలోకి మారాలా?`;
     case 'mr':
-      return `मी ${nativeName} (${nameEn}) भाषेत बोलू का?`;
+      return `मी ${nativeName} भाषेत बदलू का?`;
     case 'kn':
-      return `ನಾನು ${nativeName} (${nameEn}) ಭಾಷೆಗೆ ಬದಲಾಯಿಸಲೇ?`;
+      return `ನಾನು ${nativeName} ಭಾಷೆಗೆ ಬದಲಾಯಿಸಲೇ?`;
     case 'ml':
-      return `ഞാൻ ${nativeName} (${nameEn}) ഭാഷയിലേക്ക് മാറട്ടെ?`;
+      return `ഞാൻ ${nativeName} ഭാഷയിലേക്ക് മാറട്ടെ?`;
     case 'gu':
-      return `શું હું ${nativeName} (${nameEn}) ભાષામાં વાત કરું?`;
+      return `શું હું ${nativeName} ભાષામાં બદલું?`;
     case 'pa':
-      return `ਕੀ ਮੈਂ ${nativeName} (${nameEn}) ਭਾਸ਼ਾ ਵਿੱਚ ਗੱਲ ਕਰਾਂ?`;
+      return `ਕੀ ਮੈਂ ${nativeName} ਭਾਸ਼ਾ ਵਿੱਚ ਬਦਲਾਂ?`;
     case 'or':
-      return `ମୁଁ ${nativeName} (${nameEn}) ଭାଷାକୁ ବଦଳାଇବି କି?`;
+      return `ମୁଁ ${nativeName} ଭାଷାକୁ ବଦଳାଇବି କି?`;
     case 'as':
-      return `মই ${nativeName} (${nameEn}) ভাষালৈ সলনি কৰোঁ নেকি?`;
+      return `মই ${nativeName} ভাষালৈ সলনি কৰোঁ নেকি?`;
     case 'ur':
-      return `کیا میں ${nativeName} (${nameEn}) میں بات کروں؟`;
+      return `کیا میں ${nativeName} میں بدل دوں؟`;
     default:
-      return `Should I switch to ${nameEn}?`;
+      return `Should I switch to ${nativeName}?`;
   }
 }
 

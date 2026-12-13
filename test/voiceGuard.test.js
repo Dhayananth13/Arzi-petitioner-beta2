@@ -77,8 +77,27 @@ test('1. Language Lock: never detects language on < 4 words and locks on first 6
   assert.equal(secondTurnEn.proposedLang, 'en');
   assert.equal(
     voiceGuard.buildLanguageSwitchQuestion('ta', 'en'),
-    'Should I switch to Tamil?'
+    'Should I switch to தமிழ்?'
   );
+  assert.equal(
+    voiceGuard.buildLanguageSwitchQuestion('kn', 'en'),
+    'Should I switch to ಕನ್ನಡ?'
+  );
+
+  // Low-confidence recognition transcript never triggers language detection or switching
+  const lowConfRes = voiceGuard.evaluateLanguageLockTurn(
+    {
+      currentLang: 'en',
+      locked: false,
+      otherLangStreakLang: null,
+      otherLangStreakCount: 0,
+    },
+    'என் மனைவியின் பெயர் ரேஷன் கார்டில் இருந்து நீக்கப்பட்டுவிட்டது',
+    0.52
+  );
+  assert.equal(lowConfRes.action, 'keep');
+  assert.equal(lowConfRes.targetLang, 'en');
+  assert.equal(lowConfRes.nextState.locked, false);
 
   // If user returns to locked language after 1 turn in another language, streak resets
   const backToTamil = voiceGuard.evaluateLanguageLockTurn(
@@ -89,9 +108,11 @@ test('1. Language Lock: never detects language on < 4 words and locks on first 6
   assert.equal(backToTamil.nextState.otherLangStreakCount, 0);
 });
 
-test('2. Language Lock: explicit switch commands ("switch to Tamil", "Tamil mein bolo") switch and lock immediately', () => {
+test('2. Language Lock: explicit switch commands ("switch to Tamil", "Tamil mein bolo", "Tamil-la pesunga") switch and lock immediately', () => {
   assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('switch to Tamil'), 'ta');
   assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('Tamil mein bolo'), 'ta');
+  assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('Tamil-la pesunga'), 'ta');
+  assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('Kannada mein bolo'), 'kn');
   assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('change language to Kannada'), 'kn');
   assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('हिंदी में बोलो'), 'hi');
   assert.equal(voiceGuard.parseExplicitLanguageSwitchCommand('தமிழில் பேசுங்கள்'), 'ta');

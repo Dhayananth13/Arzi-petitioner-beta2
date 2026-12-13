@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Play } from 'lucide-react';
 import { ASSETS } from '../assets';
+import { LanguageCode, isUrduLanguage } from '../types';
+import { ROTATING_HERO_HEADINGS, getUiStrings } from '../utils/uiStrings';
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -176,16 +178,39 @@ function LazyBackgroundVideo({ src, className }: LazyBackgroundVideoProps) {
 }
 
 interface HeroShowcaseProps {
+  language?: LanguageCode;
+  rotateHeading?: boolean;
   onStartSpeaking: () => void;
   onRunDemo: () => void;
 }
 
 export function HeroShowcase({
+  language = 'en',
+  rotateHeading = false,
   onStartSpeaking,
   onRunDemo,
 }: HeroShowcaseProps) {
   const reducedMotion = usePrefersReducedMotion();
   const manifest = useAssetManifest();
+  const [rotatingIndex, setRotatingIndex] = useState(0);
+  const ui = getUiStrings(language);
+  const rtl = isUrduLanguage(language);
+
+  useEffect(() => {
+    if (!rotateHeading || reducedMotion) {
+      setRotatingIndex(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRotatingIndex((prev) => (prev + 1) % ROTATING_HERO_HEADINGS.length);
+    }, 2600);
+    return () => window.clearInterval(timer);
+  }, [rotateHeading, reducedMotion]);
+
+  const activeHeading = rotateHeading
+    ? ROTATING_HERO_HEADINGS[rotatingIndex] || ROTATING_HERO_HEADINGS[0]
+    : { text: ui.heroHeading, lang: language, rtl };
+
   const hasHeroVideo = hasAsset(manifest, ASSETS.heroLoopVideo, 'video/');
   const hasPosterWebp = hasAsset(manifest, ASSETS.heroLoopPosterWebp, 'image/');
   const hasHeroWebp = hasAsset(manifest, ASSETS.heroPersonWebp, 'image/');
@@ -203,18 +228,28 @@ export function HeroShowcase({
       className="no-print mb-6 overflow-hidden rounded-2xl bg-[#F54D34] text-white shadow-md"
     >
       <div className="grid grid-cols-1 items-stretch lg:grid-cols-12">
-        <div className="flex flex-col justify-center p-6 sm:p-8 lg:col-span-7 lg:px-10 lg:py-8">
+        <div
+          dir={rtl ? 'rtl' : undefined}
+          className="flex flex-col justify-center p-6 sm:p-8 lg:col-span-7 lg:px-10 lg:py-8"
+        >
           <p className="text-xs font-bold uppercase tracking-widest text-white/85">
-            Voice-First Civic Petition Writer · India
+            {ui.heroEyebrow}
           </p>
-          <h2 className="font-heading mt-2.5 text-4xl font-bold tracking-tight text-white sm:text-5xl">
-            Bolo.
+          <h2
+            data-testid="hero-heading"
+            dir={activeHeading.rtl ? 'rtl' : undefined}
+            className="font-heading mt-2.5 text-4xl font-bold tracking-tight text-white transition-opacity duration-300 sm:text-5xl"
+          >
+            {activeHeading.text}
           </h2>
-          <p className="mt-1.5 text-xl font-semibold text-white/95 sm:text-2xl">
-            बोलिए, अर्ज़ी हम लिखेंगे · Speak it. We&apos;ll write it.
+          <p
+            data-testid="hero-tagline"
+            className="mt-1.5 text-xl font-semibold text-white/95 sm:text-2xl"
+          >
+            {ui.heroTagline}
           </p>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-white/90">
-            Speak your pension, ration card, land, or RTI problem out loud in any Indian language. Arzi asks only for missing details by voice, writes a formal letter to the right office, and reads it back before you sign.
+            {ui.heroDescription}
           </p>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -224,7 +259,7 @@ export function HeroShowcase({
               className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#111318] px-6 py-3 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-black whitespace-nowrap"
             >
               <Mic className="h-4 w-4 text-[#F54D34]" aria-hidden="true" />
-              <span>Start speaking</span>
+              <span>{ui.heroStartSpeaking}</span>
             </button>
 
             <button
@@ -233,16 +268,16 @@ export function HeroShowcase({
               className="inline-flex min-h-[48px] items-center gap-2 rounded-full border-2 border-white/85 bg-transparent px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-white/15 whitespace-nowrap"
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>Watch the demo</span>
+              <span>{ui.heroWatchDemo}</span>
             </button>
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-white/20 pt-4 text-xs font-semibold text-white/95 sm:text-sm">
-            <span>Any Indian language</span>
+            <span>{ui.heroTrust1}</span>
             <span aria-hidden="true" className="text-white/55">·</span>
-            <span>Reads it back before you sign</span>
+            <span>{ui.heroTrust2}</span>
             <span aria-hidden="true" className="text-white/55">·</span>
-            <span>Never invents facts</span>
+            <span>{ui.heroTrust3}</span>
           </div>
         </div>
 

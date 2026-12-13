@@ -21,7 +21,7 @@ const FALLBACK_GEMINI_MODEL = 'gemini-4-hydrogen';
 const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
 const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
 const HARDCODED_DEFAULT_MODEL = FAST_GEMINI_MODEL;
-const GEMINI_SERVER_TIMEOUT_MS = 22000;
+const GEMINI_SERVER_TIMEOUT_MS = 10000;
 
 const LEGACY_INVALID_MODELS = new Set([
   'gemini-1.5-flash',
@@ -393,6 +393,7 @@ CRITICAL RULES:
 5. Draft only, NO legal advice. If the user describes a life-threatening emergency, crime in progress, medical crisis, or immediate danger, tell them to call 112 first in reply_to_user.
 6. Letter format & language:
    - Write the ENTIRE letter — including To / recipient block, Subject, salutation (Respected Sir/Madam), numbered facts, prior attempts placeholder, relief sought, Enclosures, Place, Date, closing (Yours faithfully), and signature block — in ${targetLetterLang}.
+   - Write in correct, standard official spelling of the target language. Use the applicant's known name and details as plain text. Put square brackets ONLY around values that are truly unknown, like [Village/Ward], [Mobile number], [Signature / Thumb impression].
    - Keep every person name, ID number, scheme/card/account reference number, amount, and date EXACTLY as given by the user. Write dates in the letter's language (for example, ${localizedTodayDate}).
    - Structure:
      - To, Officer Designation, Office at the right administrative level (Village/Taluk/Block/Tehsil/District/State), District, State (follow any state-specific routing block provided in the prompt verbatim in structure, localized into ${targetLetterLang} while keeping exact place names)
@@ -472,71 +473,40 @@ function getGeminiTtsClient(apiKey) {
   return client;
 }
 
-const TTS_VOICE_PROFILES = {
-  hi: {
-    voiceName: 'Kore',
-    style: 'Warm, clear, patient Indian Hindi speaker, gentle conversational pace easy for elderly citizens to understand',
-  },
-  en: {
-    voiceName: 'Zephyr',
-    style: 'Warm, polite, clear Indian English speaker, calm and unhurried conversational pace',
-  },
-  ta: {
-    voiceName: 'Kore',
-    style: 'Warm, respectful, clear Indian Tamil speaker, natural conversational pace',
-  },
-  bn: {
-    voiceName: 'Zephyr',
-    style: 'Warm, gentle, clear Indian Bengali speaker, natural conversational pace',
-  },
-  te: {
-    voiceName: 'Kore',
-    style: 'Warm, respectful, clear Indian Telugu speaker, natural conversational pace',
-  },
-  mr: {
-    voiceName: 'Kore',
-    style: 'Warm, polite, clear Indian Marathi speaker, natural conversational pace',
-  },
-  kn: {
-    voiceName: 'Kore',
-    style: 'Warm, respectful, clear Indian Kannada speaker, natural conversational pace',
-  },
-  ml: {
-    voiceName: 'Zephyr',
-    style: 'Warm, gentle, clear Indian Malayalam speaker, natural conversational pace',
-  },
-  gu: {
-    voiceName: 'Kore',
-    style: 'Warm, polite, clear Indian Gujarati speaker, natural conversational pace',
-  },
-  pa: {
-    voiceName: 'Kore',
-    style: 'Warm, friendly, clear Indian Punjabi speaker, natural conversational pace',
-  },
-  or: {
-    voiceName: 'Zephyr',
-    style: 'Warm, gentle, clear Indian Odia speaker, natural conversational pace',
-  },
-  as: {
-    voiceName: 'Zephyr',
-    style: 'Warm, gentle, clear Indian Assamese speaker, natural conversational pace',
-  },
-  ur: {
-    voiceName: 'Kore',
-    style: 'Warm, polite, clear Indian Urdu speaker, calm and respectful conversational pace',
-  },
+const ARZI_CONSISTENT_TTS_VOICE = 'Kore';
+
+const TTS_LANGUAGE_NAMES = {
+  hi: 'Indian Hindi',
+  en: 'Indian English',
+  ta: 'Indian Tamil',
+  bn: 'Indian Bengali',
+  te: 'Indian Telugu',
+  mr: 'Indian Marathi',
+  kn: 'Indian Kannada',
+  ml: 'Indian Malayalam',
+  gu: 'Indian Gujarati',
+  pa: 'Indian Punjabi',
+  or: 'Indian Odia',
+  as: 'Indian Assamese',
+  ur: 'Indian Urdu',
 };
 
-function resolveTtsProfile(language) {
+function resolveTtsProfile(language, mode = 'chat') {
   const normalized =
     typeof language === 'string' ? language.trim().toLowerCase() : 'hi-in';
   const prefix = normalized.split(/[-_]/)[0] || 'hi';
-  return (
-    TTS_VOICE_PROFILES[prefix] || {
-      voiceName: 'Kore',
-      style: 'Warm, respectful, clear Indian speaker, calm and easy to understand',
-    }
-  );
+  const languageName = TTS_LANGUAGE_NAMES[prefix] || 'Indian English';
+
+  const baseStyle =
+    mode === 'letter'
+      ? `Speak in natural ${languageName} (${language}) at a slightly slow, warm, respectful pace, like a helpful clerk reading a formal letter aloud to an elderly person. Pronounce every name, place, and number clearly with gentle pauses.`
+      : `Speak in natural ${languageName} (${language}) at a slightly slow, warm, respectful pace, like a helpful clerk speaking clearly to an elderly person. Keep tone calm, kind, and easy to follow.`;
+
+  return {
+    voiceName: ARZI_CONSISTENT_TTS_VOICE,
+    languageName,
+    style: baseStyle,
+  };
 }
 
 const MEDIA_MIME_BY_EXT = new Map([
@@ -666,7 +636,7 @@ function createRateLimiter({ windowMs, max }) {
 }
 
 const geminiRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
-const ttsRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+const ttsRateLimiter = createRateLimiter({ windowMs: 60_000, max: 120 });
 const pdfRateLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 const app = express();
@@ -768,7 +738,7 @@ app.post('/api/gemini', geminiRateLimiter, async (req, res) => {
                 },
               },
               {
-                text: `Transcribe this citizen's spoken audio accurately in the ACTUAL language and native script they spoke (even if it differs from the selected language ${langList} — for example Hindi/Marathi in Devanagari, Tamil in Tamil script, Bengali in Bengali script, Telugu in Telugu script, Kannada in Kannada script, Malayalam in Malayalam script, Gujarati in Gujarati script, Punjabi in Gurmukhi script, Odia in Odia script, Assamese in Assamese/Bengali script, Urdu in Urdu/Perso-Arabic script, or English in Latin script). If the audio is silent or contains no speech, return an empty string. Clean up obvious hesitation fillers only if repeated, preserve self-corrections cleanly, and keep all names, villages, blocks, districts, and IDs verbatim.${hintsClause} Return ONLY the plain transcript text with no quotes or extra explanation.`,
+                text: `Transcribe ONLY the main speaker who is closest to the microphone. Ignore background conversations, other voices and crowd noise. Never add words from background speakers. Transcribe this citizen's spoken audio accurately in the ACTUAL language and native script they spoke (even if it differs from the selected language ${langList} — for example Hindi/Marathi in Devanagari, Tamil in Tamil script, Bengali in Bengali script, Telugu in Telugu script, Kannada in Kannada script, Malayalam in Malayalam script, Gujarati in Gujarati script, Punjabi in Gurmukhi script, Odia in Odia script, Assamese in Assamese/Bengali script, Urdu in Urdu/Perso-Arabic script, or English in Latin script). If the audio is silent or contains no speech, return an empty string. Clean up obvious hesitation fillers only if repeated, preserve self-corrections cleanly, and keep all names, villages, blocks, districts, and IDs verbatim.${hintsClause} Return ONLY the plain transcript text with no quotes or extra explanation.`,
               },
             ],
           },
@@ -1100,11 +1070,23 @@ app.post('/api/tts', ttsRateLimiter, async (req, res) => {
       ? body.language.trim().slice(0, 24)
       : 'hi-IN';
   const slow = Boolean(body.slow);
+  const mode =
+    body.mode === 'letter' ||
+    body.mode === 'summary' ||
+    body.mode === 'guide' ||
+    body.mode === 'chat'
+      ? body.mode
+      : 'chat';
+  const customStyle =
+    typeof body.style === 'string' && body.style.trim()
+      ? body.style.trim().slice(0, 300)
+      : '';
 
-  const profile = resolveTtsProfile(language);
+  const profile = resolveTtsProfile(language, mode);
+  const baseStyle = customStyle || profile.style;
   const effectiveStyle = slow
-    ? `${profile.style}. Speak slowly, gently, and clearly with short pauses for elderly listeners.`
-    : profile.style;
+    ? `${baseStyle} Read extra slowly and gently with brief pauses between sentences.`
+    : baseStyle;
   const ttsAi = getGeminiTtsClient(geminiKey);
 
   try {

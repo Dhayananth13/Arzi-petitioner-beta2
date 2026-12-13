@@ -14,6 +14,7 @@ import {
   SubmissionChecklistState,
   buildSubmissionGuidance,
 } from '../utils/submissionGuide';
+import { getUiStrings } from '../utils/uiStrings';
 
 interface WhereToSubmitCardProps {
   caseState: CaseState;
@@ -27,12 +28,16 @@ interface WhereToSubmitCardProps {
 export function WhereToSubmitCard({
   caseState,
   userTexts = [],
-  selectedLanguage = 'hi',
+  selectedLanguage = 'en',
   checklist,
   onToggleChecklistItem,
   onReadAloud,
 }: WhereToSubmitCardProps) {
+  const ui = getUiStrings(selectedLanguage);
+  const rtl = isUrduLanguage(selectedLanguage);
   const guidance = buildSubmissionGuidance(caseState, userTexts);
+  const localizedDocLabel =
+    ui.docTypes[caseState.doc_type] || guidance.docLabel;
   const completedCount = SUBMISSION_CHECKLIST_ITEMS.filter(
     (item) => checklist[item.key]
   ).length;
@@ -40,17 +45,20 @@ export function WhereToSubmitCard({
   return (
     <section
       data-testid="where-to-submit-card"
-      aria-label="Where to submit"
+      aria-label={ui.whereToSubmitTitle}
       className="no-print min-w-0 rounded-2xl border-2 border-[#1d2a4d]/20 bg-[#fffdf8] p-4 shadow-md sm:p-6"
     >
       {/* Header + Read this to me button */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2a4d]/10 pb-3.5">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-heading text-lg font-bold text-[#1d2a4d]">
-            Where to submit / कहाँ जमा करें
+        <div className="min-w-0 flex-1" dir={rtl ? 'rtl' : undefined}>
+          <h3
+            data-testid="where-to-submit-title"
+            className="font-heading text-lg font-bold text-[#1d2a4d]"
+          >
+            {ui.whereToSubmitTitle}
           </h3>
           <p className="text-xs font-medium text-[#1d2a4d]/70">
-            {guidance.docLabel} · Next steps after your letter is ready
+            {localizedDocLabel} · {ui.whereToSubmitSubtitle}
           </p>
         </div>
 
@@ -61,7 +69,7 @@ export function WhereToSubmitCard({
           className="inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#1d2a4d] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#141e38]"
         >
           <Volume2 className="h-4 w-4" aria-hidden="true" />
-          <span>Read this to me</span>
+          <span dir={rtl ? 'rtl' : undefined}>{ui.readThisToMe}</span>
         </button>
       </div>
 
@@ -70,7 +78,7 @@ export function WhereToSubmitCard({
         <div className="rounded-xl bg-[#f6f1e7]/80 p-3.5">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
             <Building2 className="h-3.5 w-3.5 text-[#1d2a4d]" aria-hidden="true" />
-            <span>Office to submit to</span>
+            <span dir={rtl ? 'rtl' : undefined}>{ui.officeToSubmitTo}</span>
           </div>
           <p
             data-testid="submission-office-title"
@@ -91,13 +99,13 @@ export function WhereToSubmitCard({
               data-testid="submission-through-channel"
               className="mt-1 text-xs font-medium text-[#1d2a4d]/80"
             >
-              <span className="font-bold">Through:</span> {guidance.throughChannel}
+              <span className="font-bold">{ui.throughLabel}</span> {guidance.throughChannel}
             </p>
           )}
           {!guidance.isUnknownOffice &&
             guidance.fullAddressedOffice !== guidance.officeTitle && (
               <p className="mt-1 text-xs text-[#1d2a4d]/75">
-                Addressed as: {guidance.fullAddressedOffice}
+                {ui.addressedAsLabel} {guidance.fullAddressedOffice}
               </p>
             )}
           {!guidance.isUnknownOffice &&
@@ -115,7 +123,7 @@ export function WhereToSubmitCard({
         <div className="rounded-xl bg-[#f6f1e7]/80 p-3.5">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
             <MapPin className="h-3.5 w-3.5 text-[#b3261e]" aria-hidden="true" />
-            <span>Where to find it</span>
+            <span dir={rtl ? 'rtl' : undefined}>{ui.whereToFindIt}</span>
           </div>
           <p
             data-testid="submission-typical-place"
@@ -128,7 +136,7 @@ export function WhereToSubmitCard({
         <div className="rounded-xl border border-[#1d2a4d]/12 bg-white p-3.5 sm:col-span-2">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
             <FileCheck2 className="h-3.5 w-3.5 text-[#166534]" aria-hidden="true" />
-            <span>What to carry</span>
+            <span dir={rtl ? 'rtl' : undefined}>{ui.whatToCarry}</span>
           </div>
           <ul
             data-testid="submission-carry-list"
@@ -143,7 +151,7 @@ export function WhereToSubmitCard({
         <div className="rounded-xl border border-[#1d2a4d]/12 bg-white p-3.5 sm:col-span-2">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
             <Globe className="h-3.5 w-3.5 text-[#1d2a4d]" aria-hidden="true" />
-            <span>File online?</span>
+            <span dir={rtl ? 'rtl' : undefined}>{ui.fileOnline}</span>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
             {guidance.onlinePortal && (
@@ -163,27 +171,35 @@ export function WhereToSubmitCard({
         </div>
       </div>
 
-      {/* Submission Checklist (tap or tick by voice: "done", "हो गया") */}
+      {/* Submission Checklist (tap or tick by voice) */}
       <div
         data-testid="submission-checklist"
         className="mt-4 rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] p-3.5"
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div
+          dir={rtl ? 'rtl' : undefined}
+          className="flex flex-wrap items-baseline justify-between gap-2"
+        >
           <div className="text-xs font-bold uppercase tracking-wider text-[#1d2a4d]">
-            Submission Checklist ({completedCount}/{SUBMISSION_CHECKLIST_ITEMS.length})
+            {ui.checklistTitle} ({completedCount}/{SUBMISSION_CHECKLIST_ITEMS.length})
           </div>
           <p className="text-xs font-medium text-[#1d2a4d]/70">
-            Say &ldquo;done&rdquo; or &ldquo;हो गया&rdquo; to tick the next step by voice
+            {ui.checklistVoiceHint}
           </p>
         </div>
 
         <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {SUBMISSION_CHECKLIST_ITEMS.map((item) => {
             const checked = checklist[item.key];
+            const localizedText =
+              selectedLanguage === 'en'
+                ? item.label
+                : item.localizedLabel[selectedLanguage] || item.label;
             return (
               <label
                 key={item.key}
                 data-testid={`checklist-item-${item.key}`}
+                dir={rtl ? 'rtl' : undefined}
                 className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
                   checked
                     ? 'border-[#166534]/40 bg-emerald-50 text-[#166534]'
@@ -207,16 +223,8 @@ export function WhereToSubmitCard({
                   {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
                 </span>
                 <span className={checked ? 'line-through' : ''}>
-                  {item.label}
+                  {localizedText}
                 </span>
-                {selectedLanguage !== 'en' && (
-                  <span
-                    dir={isUrduLanguage(selectedLanguage) ? 'rtl' : undefined}
-                    className="ml-auto text-xs font-normal opacity-75"
-                  >
-                    {item.localizedLabel[selectedLanguage] || item.hiLabel}
-                  </span>
-                )}
               </label>
             );
           })}

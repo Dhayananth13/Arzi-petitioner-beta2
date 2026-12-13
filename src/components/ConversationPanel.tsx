@@ -24,22 +24,7 @@ import {
 import { TEMPLATE_FALLBACK_OPTIONS } from '../utils/templates';
 import { getMicStateLabel, MicVisualState } from '../utils/voiceCommands';
 import { getHoldToTalkLabel } from '../utils/voiceGuard';
-
-const EMPTY_CHAT_GREETINGS: Record<LanguageCode, string> = {
-  hi: 'नमस्ते! अपनी समस्या बोलकर बताएं',
-  en: 'Hello! Tell me your problem in your own words',
-  ta: 'வணக்கம்! உங்கள் பிரச்சனையைச் சொல்லுங்கள்',
-  bn: 'নমস্কার! আপনার সমস্যার কথা বলুন',
-  te: 'నమస్కారం! మీ సమస్యను చెప్పండి',
-  mr: 'नमस्कार! तुमची अडचण बोलून सांगा',
-  kn: 'ನಮಸ್ಕಾರ! ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ಹೇಳಿ',
-  ml: 'നമസ്കാരം! നിങ്ങളുടെ പ്രശ്നം പറയൂ',
-  gu: 'નમસ્તે! તમારી સમસ્યા બોલીને જણાવો',
-  pa: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਆਪਣੀ ਸਮੱਸਿਆ ਬੋਲ ਕੇ ਦੱਸੋ',
-  or: 'ନମସ୍କାର! ଆପଣଙ୍କ ଅସୁବିଧା କୁହନ୍ତୁ',
-  as: 'নমস্কাৰ! আপোনাৰ সমস্যাৰ কথা কওক',
-  ur: 'آداب! اپنا مسئلہ بتائیے',
-};
+import { getUiStrings } from '../utils/uiStrings';
 
 interface ConversationPanelProps {
   selectedLanguages: LanguageCode[];
@@ -114,8 +99,10 @@ export function ConversationPanel({
   const threadRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastFocusedReplyIdRef = useRef<string | null>(null);
-  const primaryLangCode: LanguageCode = selectedLanguages[0] || 'hi';
+  const primaryLangCode: LanguageCode = selectedLanguages[0] || 'en';
   const primaryLangOption = LANGUAGE_OPTIONS_BY_CODE.get(primaryLangCode);
+  const ui = getUiStrings(primaryLangCode);
+  const rtl = isUrduLanguage(primaryLangCode);
   const micVisualState: MicVisualState = isRecording
     ? 'listening'
     : isBusy
@@ -225,8 +212,12 @@ export function ConversationPanel({
       {/* Language Chips */}
       <div className="border-b border-[#1d2a4d]/10 p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-heading text-sm font-bold uppercase tracking-wider text-[#1d2a4d]/75">
-            Speak in / भाषा चुनें
+          <h2
+            data-testid="speak-in-heading"
+            dir={rtl ? 'rtl' : undefined}
+            className="font-heading text-sm font-bold uppercase tracking-wider text-[#1d2a4d]/75"
+          >
+            {ui.speakIn}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
             {onToggleSaralMode && (
@@ -242,7 +233,7 @@ export function ConversationPanel({
                     : 'border-[#1d2a4d]/20 bg-[#f6f1e7] text-[#1d2a4d] hover:border-[#1d2a4d]/50'
                 }`}
               >
-                <span>Saral mode / सरल मोड</span>
+                <span dir={rtl ? 'rtl' : undefined}>{ui.saralMode}</span>
                 <span
                   aria-hidden="true"
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
@@ -264,7 +255,7 @@ export function ConversationPanel({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1d2a4d]/10 px-3 py-1 text-xs font-semibold text-[#1d2a4d] hover:bg-[#1d2a4d]/20"
               >
                 <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Stop voice</span>
+                <span dir={rtl ? 'rtl' : undefined}>{ui.stopVoice}</span>
               </button>
             )}
           </div>
@@ -299,8 +290,8 @@ export function ConversationPanel({
                     type="button"
                     data-testid="language-lock-toggle"
                     onClick={onUnlockLanguage}
-                    aria-label="Unlock language auto-detect"
-                    title="Language locked — tap to unlock auto-detect"
+                    aria-label={ui.unlockLanguageAria}
+                    title={ui.unlockLanguageAria}
                     className="mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-white transition-colors hover:bg-white/25"
                   >
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -344,7 +335,7 @@ export function ConversationPanel({
                 : 'border-[#1d2a4d]/20 bg-white text-[#1d2a4d] hover:border-[#1d2a4d]/50'
             }`}
           >
-            <span>More languages / और भाषाएँ</span>
+            <span dir={rtl ? 'rtl' : undefined}>{ui.moreLanguages}</span>
             {moreLanguagesOpen ? (
               <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
@@ -395,14 +386,17 @@ export function ConversationPanel({
         )}
 
         {languageSwitchToast && (
-          <div
+          <button
+            type="button"
             role="status"
             aria-live="polite"
             data-testid="language-switch-toast"
-            className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[#1d2a4d]/20 bg-[#f6f1e7] px-3 py-1 text-xs font-semibold text-[#1d2a4d]"
+            dir={rtl ? 'rtl' : undefined}
+            onClick={() => setMoreLanguagesOpen(true)}
+            className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[#1d2a4d]/25 bg-[#f6f1e7] px-3 py-1.5 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#ede5d5]"
           >
             <span>{languageSwitchToast}</span>
-          </div>
+          </button>
         )}
       </div>
 
@@ -412,22 +406,24 @@ export function ConversationPanel({
         className="flex min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5"
       >
         {visibleMessages.length === 0 ? (
-          <div className="my-auto rounded-2xl border-2 border-dashed border-[#1d2a4d]/15 bg-[#f6f1e7]/60 p-5 text-center sm:p-6">
+          <div
+            dir={rtl ? 'rtl' : undefined}
+            className="my-auto rounded-2xl border-2 border-dashed border-[#1d2a4d]/15 bg-[#f6f1e7]/60 p-5 text-center sm:p-6"
+          >
             <p
               data-testid="empty-chat-greeting"
-              dir={primaryLangOption?.rtl ? 'rtl' : undefined}
               className="text-lg font-bold text-[#1d2a4d]"
             >
-              {EMPTY_CHAT_GREETINGS[primaryLangCode] || EMPTY_CHAT_GREETINGS.hi}
+              {ui.emptyGreeting}
             </p>
             <p className="mt-1.5 text-base text-[#1d2a4d]/80">
-              {saralMode
-                ? 'Tap the big red button below and tell us your problem in your own words. No typing needed.'
-                : 'Tap the big red button below and explain your problem in your own words. No typing needed.'}
+              {ui.emptyHint}
             </p>
             {!saralMode && (
               <p className="mt-3 text-sm text-[#1d2a4d]/65">
-                Or tap <strong className="text-[#b3261e]">▶ Demo</strong> above to watch a sample pension petition.
+                {ui.emptyDemoHintPrefix}{' '}
+                <strong className="text-[#b3261e]">▶ {ui.demo}</strong>{' '}
+                {ui.emptyDemoHintSuffix}
               </p>
             )}
           </div>
@@ -466,13 +462,17 @@ export function ConversationPanel({
                 } ${isPending ? 'opacity-80' : ''}`}
               >
                 <div className="mb-1 flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider opacity-70">
-                  <span>{isUser ? 'Citizen / आप' : 'Arzi / अर्ज़ी'}</span>
+                  <span dir={rtl ? 'rtl' : undefined}>
+                    {isUser ? ui.citizenLabel : ui.arziLabel}
+                  </span>
                   {isPending && !isFailed && (
                     <span className="inline-flex items-center gap-1 font-medium normal-case tracking-normal">
                       {!isUser && (
                         <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                       )}
-                      <span>{isUser ? 'Sending…' : 'Writing…'}</span>
+                      <span dir={rtl ? 'rtl' : undefined}>
+                        {isUser ? ui.sending : ui.writing}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -524,7 +524,7 @@ export function ConversationPanel({
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-3 py-1 text-xs font-bold text-[#b3261e] hover:bg-red-50 disabled:opacity-50"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Retry</span>
+                      <span dir={rtl ? 'rtl' : undefined}>{ui.retry}</span>
                     </button>
                   </div>
                 )}
@@ -718,7 +718,7 @@ export function ConversationPanel({
                         : 'border-[#1d2a4d]/20 bg-[#fffdf8] text-[#1d2a4d] hover:border-[#1d2a4d]/45'
                     }`}
                   >
-                    <span>Hands-free</span>
+                    <span dir={rtl ? 'rtl' : undefined}>{ui.handsFree}</span>
                     <span
                       aria-hidden="true"
                       className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
@@ -747,7 +747,7 @@ export function ConversationPanel({
                         : 'border-[#1d2a4d]/20 bg-[#fffdf8] text-[#1d2a4d] hover:border-[#1d2a4d]/45'
                     }`}
                   >
-                    <span>Noisy room</span>
+                    <span dir={rtl ? 'rtl' : undefined}>{ui.noisyRoom}</span>
                     <span
                       aria-hidden="true"
                       className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
@@ -771,7 +771,7 @@ export function ConversationPanel({
                   onClick={onResumeHandsFree}
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#1d2a4d]/20 bg-[#fffdf8] px-3 py-1 text-xs font-semibold text-[#b3261e] hover:border-[#b3261e]/50"
                 >
-                  <span>Paused, say &apos;Arzi&apos; or tap to continue</span>
+                  <span dir={rtl ? 'rtl' : undefined}>{ui.pausedPrompt}</span>
                 </button>
               )}
 
@@ -785,7 +785,7 @@ export function ConversationPanel({
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b3261e] opacity-75" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-[#b3261e]" />
                   </span>
-                  <span>Listening for &apos;Arzi&apos;…</span>
+                  <span dir={rtl ? 'rtl' : undefined}>{ui.listeningWake}</span>
                 </div>
               )}
             </div>
@@ -834,9 +834,10 @@ export function ConversationPanel({
             >
               <label
                 htmlFor="flow-input"
+                dir={rtl ? 'rtl' : undefined}
                 className="mb-1.5 block text-left text-xs font-bold uppercase tracking-wider text-[#1d2a4d]"
               >
-                Speak with Wispr Flow, or type
+                {ui.wisprLabel}
               </label>
               <div className="flex items-end gap-2">
                 <textarea
@@ -853,7 +854,7 @@ export function ConversationPanel({
                   onChange={(e) => setTypedInput(e.target.value)}
                   onKeyDown={handleTextareaKeyDown}
                   disabled={isBusy || isRecording}
-                  placeholder="Hold your Wispr Flow shortcut and speak, or type here…"
+                  placeholder={ui.wisprPlaceholder}
                   className={`min-h-[84px] min-w-0 max-h-[200px] flex-1 resize-none overflow-y-auto rounded-xl border-2 bg-white px-3.5 py-2.5 text-base leading-relaxed text-[#1d2a4d] placeholder:text-[#1d2a4d]/45 focus:border-[#1d2a4d] focus:outline-none transition-shadow ${
                     highlightTypingBox
                       ? 'border-[#b3261e] ring-4 ring-[#b3261e]/25'
@@ -869,8 +870,11 @@ export function ConversationPanel({
                   <Send className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <p className="mt-1.5 text-left text-xs text-[#1d2a4d]/70">
-                Have Wispr Flow installed? Hold your Flow shortcut and speak — it writes clean text here.
+              <p
+                dir={rtl ? 'rtl' : undefined}
+                className="mt-1.5 text-left text-xs text-[#1d2a4d]/70"
+              >
+                {ui.wisprHint}
               </p>
             </form>
           )}

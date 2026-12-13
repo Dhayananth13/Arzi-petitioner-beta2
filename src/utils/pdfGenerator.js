@@ -1,6 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const SYSTEM_NOTO_DIRS = [
   '/usr/share/fonts/truetype/noto',
@@ -8,6 +12,13 @@ const SYSTEM_NOTO_DIRS = [
   '/usr/share/fonts/noto',
   '/usr/local/share/fonts/noto',
 ];
+
+const BUNDLED_NOTO_DIRS = Array.from(
+  new Set([
+    path.resolve(__dirname, '../../fonts'),
+    path.resolve(process.cwd(), 'fonts'),
+  ])
+);
 
 const RESOLVED_FONT_PATH_CACHE = new Map();
 const FONT_BUFFER_CACHE = new Map();
@@ -133,32 +144,37 @@ export function detectDominantScript(text = '', languageHint = '') {
   return LANG_TO_SCRIPT[langPrefix] || 'latin';
 }
 
-export function resolveNotoFontPath(scriptKey, weight = 'regular') {
-  const cacheKey = `${scriptKey}:${weight}`;
-  if (RESOLVED_FONT_PATH_CACHE.has(cacheKey)) {
+export function resolveNotoFontPath(
+  scriptKey,
+  weight = 'regular',
+  options = {}
+) {
+  const customDirs = Array.isArray(options.searchDirs)
+    ? options.searchDirs
+    : null;
+  const cacheKey = customDirs ? null : `${scriptKey}:${weight}`;
+  if (cacheKey && RESOLVED_FONT_PATH_CACHE.has(cacheKey)) {
     return RESOLVED_FONT_PATH_CACHE.get(cacheKey);
   }
 
   const spec = SCRIPT_FONT_FILES[scriptKey] || SCRIPT_FONT_FILES.latin;
   const candidates = weight === 'bold' ? spec.bold : spec.regular;
+  const searchDirs = customDirs || [...SYSTEM_NOTO_DIRS, ...BUNDLED_NOTO_DIRS];
 
-  for (const dir of SYSTEM_NOTO_DIRS) {
+  for (const dir of searchDirs) {
     for (const file of candidates) {
       const fullPath = path.join(dir, file);
       if (fs.existsSync(fullPath)) {
-        RESOLVED_FONT_PATH_CACHE.set(cacheKey, fullPath);
+        if (cacheKey) RESOLVED_FONT_PATH_CACHE.set(cacheKey, fullPath);
         return fullPath;
       }
     }
   }
 
-  // Fallback to latin Noto Sans if a specific script file wasn't found
-  if (scriptKey !== 'latin') {
-    const fallback = resolveNotoFontPath('latin', weight);
-    RESOLVED_FONT_PATH_CACHE.set(cacheKey, fallback);
-    return fallback;
-  }
-  RESOLVED_FONT_PATH_CACHE.set(cacheKey, null);
+  console.warn(
+    `[Arzi PDF] Missing Noto font for script "${scriptKey}" (${candidates.join(', ')}). Checked system folders (${SYSTEM_NOTO_DIRS.join(', ')}) and bundled repo fonts/ (${BUNDLED_NOTO_DIRS.join(', ')}). Refusing to silently render missing-glyph boxes.`
+  );
+  if (cacheKey) RESOLVED_FONT_PATH_CACHE.set(cacheKey, null);
   return null;
 }
 
@@ -291,7 +307,15 @@ export async function generatePetitionPdf({
 
   // Preload Latin fallback and primary script font
   ensureFontLoaded('latin');
-  ensureFontLoaded(primaryScript);
+  const primaryFontEntry = ensureFontLoaded(primaryScript);
+  if (primaryScript !== 'latin' && !primaryFontEntry) {
+    console.warn(
+      `[Arzi PDF] Cannot render "${primaryScript}" PDF without its Noto font; aborting instead of rendering boxes.`
+    );
+    throw new Error(
+      `Missing Noto font for script "${primaryScript}" (install Noto fonts or bundle them in fonts/).`
+    );
+  }
 
   const fontSupportsCodePoint = (scriptKey, cp) => {
     const entry = ensureFontLoaded(scriptKey);
@@ -326,8 +350,15 @@ export async function generatePetitionPdf({
 
     if (runs.length === 1) {
       const only = runs[0];
-      const entry = ensureFontLoaded(only.script) || ensureFontLoaded('latin');
-      if (entry) doc.font(entry.fontId);
+      const entry = ensureFontLoaded(only.script);
+      if (only.script !== 'latin' && !entry) {
+        console.warn(
+          `[Arzi PDF] Missing Noto font for script "${only.script}"; aborting instead of rendering boxes.`
+        );
+        throw new Error(`Missing Noto font for script "${only.script}".`);
+      }
+      const chosen = entry || ensureFontLoaded('latin');
+      if (chosen) doc.font(chosen.fontId);
       doc.fontSize(fontSize).text(only.text, {
         align,
         lineGap,
@@ -339,8 +370,15 @@ export async function generatePetitionPdf({
     // keep all runs inline with continued: true so they wrap and flow naturally as one paragraph.
     for (let r = 0; r < runs.length; r += 1) {
       const run = runs[r];
-      const entry = ensureFontLoaded(run.script) || ensureFontLoaded('latin');
-      if (entry) doc.font(entry.fontId);
+      const entry = ensureFontLoaded(run.script);
+      if (run.script !== 'latin' && !entry) {
+        console.warn(
+          `[Arzi PDF] Missing Noto font for script "${run.script}"; aborting instead of rendering boxes.`
+        );
+        throw new Error(`Missing Noto font for script "${run.script}".`);
+      }
+      const chosen = entry || ensureFontLoaded('latin');
+      if (chosen) doc.font(chosen.fontId);
       const isLastRun = r === runs.length - 1;
       doc.fontSize(fontSize).text(run.text, {
         align,

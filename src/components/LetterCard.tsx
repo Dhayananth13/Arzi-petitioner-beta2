@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Volume2,
   Printer,
@@ -12,6 +12,10 @@ import {
   Loader2,
   ChevronDown,
   Info,
+  Play,
+  Pause,
+  FileText,
+  AlertCircle,
 } from 'lucide-react';
 import {
   LANGUAGE_OPTIONS,
@@ -20,13 +24,18 @@ import {
   LetterSelection,
   LetterSource,
   isRtlText,
+  isUrduLanguage,
 } from '../types';
 import { CSC_CONFIRMATION_NOTE } from '../data/officeRouting';
 import { EffortSnapshot, TYPICAL_WAY_COMPARISON } from '../utils/effortTracker';
+import { ChunkedReaderState } from '../utils/speech';
+import { getReaderUiLabels, splitLetterIntoParagraphs } from '../utils/speechPrep';
+import { getUiStrings } from '../utils/uiStrings';
 
 interface LetterCardProps {
   letter: string;
   summarySpoken: string;
+  plainSummaryText?: string;
   replyLanguage: string;
   selectedLanguage: LanguageCode;
   activeLetterLanguage: LanguageCode;
@@ -42,15 +51,22 @@ interface LetterCardProps {
   externalSelection?: { selection: LetterSelection; seq: number } | null;
   effortSnapshot?: EffortSnapshot | null;
   saralMode?: boolean;
+  readerState?: ChunkedReaderState | null;
+  audioUnavailableNotice?: string | null;
   onChangeLetter: (next: string) => void;
   onSelectLetterLanguage: (lang: LanguageCode) => void;
   onReadAloud: () => void;
+  onReadSummary?: () => void;
+  onPauseReading?: () => void;
+  onResumeReading?: () => void;
+  onStopReading?: () => void;
   onToggleVoiceEdit: (selection: LetterSelection | null) => void;
   onRecordSubmitted?: (channel: 'pdf' | 'whatsapp') => void;
 }
 
 function renderLetterWithPlaceholders(
   text: string,
+  baseOffset: number,
   onClickPlaceholder: (start: number, end: number, token: string) => void
 ) {
   const parts: React.ReactNode[] = [];
@@ -63,7 +79,7 @@ function renderLetterWithPlaceholders(
       parts.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
-    const start = match.index;
+    const start = baseOffset + match.index;
     const end = start + token.length;
     parts.push(
       <button
@@ -76,7 +92,7 @@ function renderLetterWithPlaceholders(
         {token}
       </button>
     );
-    lastIndex = end;
+    lastIndex = match.index + token.length;
   }
 
   if (lastIndex < text.length) {
@@ -89,6 +105,8 @@ function renderLetterWithPlaceholders(
 export function LetterCard({
   letter,
   summarySpoken,
+  plainSummaryText,
+  selectedLanguage,
   activeLetterLanguage,
   stateOfficialLanguage,
   isOfflineEnglishFallback = false,
@@ -102,9 +120,15 @@ export function LetterCard({
   externalSelection,
   effortSnapshot,
   saralMode = false,
+  readerState = null,
+  audioUnavailableNotice = null,
   onChangeLetter,
   onSelectLetterLanguage,
   onReadAloud,
+  onReadSummary,
+  onPauseReading,
+  onResumeReading,
+  onStopReading,
   onToggleVoiceEdit,
   onRecordSubmitted,
 }: LetterCardProps) {
@@ -117,10 +141,24 @@ export function LetterCard({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const paragraphRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const otherLangMenuRef = useRef<HTMLDivElement | null>(null);
   const prevReadyRef = useRef(false);
 
+  const ui = getUiStrings(selectedLanguage);
+  const readerUi = getReaderUiLabels(selectedLanguage);
+  const uiRtl = isUrduLanguage(selectedLanguage);
   const hasLetter = letter.trim().length > 0;
+  const paragraphs = useMemo(() => splitLetterIntoParagraphs(letter), [letter]);
+  const resolvedPlainSummary = (plainSummaryText || summarySpoken || '').trim();
+  const isReaderActive =
+    Boolean(readerState) &&
+    readerState!.status !== 'idle' &&
+    (readerState!.mode === 'letter' || readerState!.mode === 'summary');
+  const activeParagraphIndex =
+    isReaderActive && readerState?.mode === 'letter'
+      ? readerState.paragraphIndex
+      : null;
   const letterIsEnglish = activeLetterLanguage === 'en';
   const effectiveStateLang: LanguageCode =
     stateOfficialLanguage === 'en' ? 'hi' : stateOfficialLanguage;
@@ -237,6 +275,16 @@ export function LetterCard({
     }
   }, [externalSelection]);
 
+  // Switch to paper view and scroll to the active paragraph while reading the full letter aloud
+  useEffect(() => {
+    if (activeParagraphIndex === null) return;
+    setEditMode(false);
+    const paraEl = paragraphRefs.current.get(activeParagraphIndex);
+    if (paraEl && typeof paraEl.scrollIntoView === 'function') {
+      paraEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [activeParagraphIndex]);
+
   const handleTextareaSelect = () => {
     const el = textareaRef.current;
     if (!el) return;
@@ -347,17 +395,20 @@ export function LetterCard({
     >
       {/* Top Toolbar */}
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2a4d]/10 pb-3.5">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1" dir={uiRtl ? 'rtl' : undefined}>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-heading text-lg font-bold text-[#1d2a4d]">
-              Formal Application · औपचारिक अर्ज़ी
+            <h3
+              data-testid="formal-application-title"
+              className="font-heading text-lg font-bold text-[#1d2a4d]"
+            >
+              {ui.formalApplicationTitle}
             </h3>
             {hasLetter && isOfflineEnglishFallback ? (
               <span
                 data-testid="offline-english-note"
                 className="inline-flex items-center rounded-md border border-amber-700/25 bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-amber-900"
               >
-                Offline: letter in English
+                {ui.offlineEnglishNote}
               </span>
             ) : (
               hasLetter &&
@@ -366,7 +417,7 @@ export function LetterCard({
                   data-testid="offline-template-badge"
                   className="inline-flex items-center rounded-md border border-[#1d2a4d]/20 bg-[#f6f1e7] px-2 py-0.5 text-[0.6875rem] font-semibold text-[#1d2a4d]/80"
                 >
-                  Built from offline template
+                  {ui.offlineTemplateBadge}
                 </span>
               )
             )}
@@ -374,9 +425,9 @@ export function LetterCard({
           <p className="text-xs font-medium text-[#1d2a4d]/70">
             {editMode
               ? saralMode
-                ? 'Editable — tap words to fix by voice or edit below'
-                : 'Editable — type or dictate directly with Wispr Flow, or highlight words to fix by voice'
-              : 'Select any words or tap a [highlighted] item to fix it by voice'}
+                ? ui.subtitleEditSaral
+                : ui.subtitleEdit
+              : ui.subtitleView}
           </p>
         </div>
 
@@ -392,12 +443,12 @@ export function LetterCard({
           {editMode ? (
             <>
               <Eye className="h-4 w-4" aria-hidden="true" />
-              <span>Paper view</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.paperView}</span>
             </>
           ) : (
             <>
               <Pencil className="h-4 w-4" aria-hidden="true" />
-              <span>Edit text</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.editText}</span>
             </>
           )}
         </button>
@@ -409,8 +460,11 @@ export function LetterCard({
         className="no-print mb-3 flex flex-wrap items-center justify-between gap-2 text-xs"
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-bold uppercase tracking-wider text-[#1d2a4d]/70">
-            Letter language:
+          <span
+            dir={uiRtl ? 'rtl' : undefined}
+            className="font-bold uppercase tracking-wider text-[#1d2a4d]/70"
+          >
+            {ui.letterLanguageLabel}
           </span>
           <div className="inline-flex rounded-lg border border-[#1d2a4d]/20 bg-[#f6f1e7] p-0.5">
             <button
@@ -466,10 +520,10 @@ export function LetterCard({
                   : 'border-[#1d2a4d]/20 bg-white text-[#1d2a4d]/85 hover:bg-[#f6f1e7]'
               }`}
             >
-              <span>
+              <span dir={uiRtl && !isCustomOtherLanguage ? 'rtl' : undefined}>
                 {isCustomOtherLanguage && activeLangOption
                   ? `${activeLangOption.nativeName}`
-                  : 'Other languages'}
+                  : ui.otherLanguages}
               </span>
               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -518,7 +572,7 @@ export function LetterCard({
         {isTranslatingLetter && (
           <span className="inline-flex items-center gap-1.5 font-semibold text-[#1d2a4d]/75">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#b3261e]" aria-hidden="true" />
-            <span>Updating letter language…</span>
+            <span dir={uiRtl ? 'rtl' : undefined}>{ui.updatingLetterLang}</span>
           </span>
         )}
       </div>
@@ -526,10 +580,13 @@ export function LetterCard({
       {/* Voice-Edit Control Strip */}
       <div className="no-print mb-4 rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7] p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1 break-words text-sm text-[#1d2a4d]">
+          <div
+            dir={uiRtl ? 'rtl' : undefined}
+            className="min-w-0 flex-1 break-words text-sm text-[#1d2a4d]"
+          >
             {selection ? (
               <span>
-                Selected:{' '}
+                {ui.selectedLabel}{' '}
                 <strong className="rounded bg-amber-100 px-1.5 py-0.5 text-[#b3261e]">
                   {selection.selectedText.length > 55
                     ? `${selection.selectedText.slice(0, 55)}…`
@@ -537,11 +594,7 @@ export function LetterCard({
                 </strong>
               </span>
             ) : (
-              <span className="text-[#1d2a4d]/75">
-                Highlight text or tap a{' '}
-                <span className="font-semibold text-[#b3261e]">[placeholder]</span>{' '}
-                below to change it by voice.
-              </span>
+              <span className="text-[#1d2a4d]/75">{ui.highlightHint}</span>
             )}
           </div>
 
@@ -559,20 +612,24 @@ export function LetterCard({
             {isVoiceEditing ? (
               <>
                 <Square className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-                <span>Tap to apply spoken fix</span>
+                <span dir={uiRtl ? 'rtl' : undefined}>{ui.tapToApplyFix}</span>
               </>
             ) : (
               <>
                 <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Fix selected text by voice</span>
+                <span dir={uiRtl ? 'rtl' : undefined}>{ui.fixSelectedByVoice}</span>
               </>
             )}
           </button>
         </div>
 
         {isRefiningEdit && (
-          <p aria-live="polite" className="mt-2 text-xs font-semibold text-[#1d2a4d]/75">
-            Applied your spoken fix — polishing formal phrasing…
+          <p
+            aria-live="polite"
+            dir={uiRtl ? 'rtl' : undefined}
+            className="mt-2 text-xs font-semibold text-[#1d2a4d]/75"
+          >
+            {ui.refiningEdit}
           </p>
         )}
 
@@ -582,6 +639,123 @@ export function LetterCard({
           </p>
         )}
       </div>
+
+      {/* Compact Natural-Voice Audio Player */}
+      {isReaderActive && readerState && (
+        <div
+          role="region"
+          aria-label="Letter audio player"
+          data-testid="letter-audio-player"
+          className="no-print mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#1d2a4d]/20 bg-[#f6f1e7] px-3.5 py-2.5 shadow-sm"
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="reader-play-pause-btn"
+              onClick={() => {
+                if (readerState.status === 'paused') {
+                  onResumeReading?.();
+                } else {
+                  onPauseReading?.();
+                }
+              }}
+              disabled={readerState.status === 'loading'}
+              aria-label={
+                readerState.status === 'paused' ? readerUi.play : readerUi.pause
+              }
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1d2a4d] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#141e38] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {readerState.status === 'loading' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : readerState.status === 'paused' ? (
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              ) : (
+                <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              )}
+              <span dir={uiRtl ? 'rtl' : undefined}>
+                {readerState.status === 'paused' ? readerUi.play : readerUi.pause}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="reader-stop-btn"
+              onClick={() => onStopReading?.()}
+              aria-label={readerUi.stop}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#1d2a4d]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#1d2a4d] transition-colors hover:bg-amber-50"
+            >
+              <Square className="h-3 w-3 fill-current text-[#b3261e]" aria-hidden="true" />
+              <span dir={uiRtl ? 'rtl' : undefined}>{readerUi.stop}</span>
+            </button>
+          </div>
+
+          <div
+            aria-live="polite"
+            data-testid="reader-status-label"
+            dir={uiRtl ? 'rtl' : undefined}
+            className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[#1d2a4d]"
+          >
+            {readerState.status === 'loading' ? (
+              <span>{readerUi.preparingVoice}</span>
+            ) : readerState.mode === 'letter' && readerState.paragraphIndex !== null ? (
+              <span>
+                {readerUi.readingParagraph(
+                  readerState.paragraphIndex + 1,
+                  Math.max(1, readerState.totalParagraphs)
+                )}
+              </span>
+            ) : (
+              <span>{readerUi.readingSummary}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Audio unavailable fallback notice + plain summary */}
+      {audioUnavailableNotice && (
+        <div
+          role="alert"
+          data-testid="audio-unavailable-notice"
+          className="no-print mb-3 rounded-xl border border-amber-700/35 bg-amber-50 px-3.5 py-3 text-xs text-amber-950"
+        >
+          <div className="flex items-start gap-2 font-semibold">
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-800"
+              aria-hidden="true"
+            />
+            <span>{audioUnavailableNotice}</span>
+          </div>
+          {resolvedPlainSummary && (
+            <div
+              data-testid="plain-summary-box"
+              dir={uiRtl ? 'rtl' : undefined}
+              className="mt-2 rounded-lg border border-amber-800/15 bg-white/90 px-3 py-2 text-sm leading-relaxed text-[#1d2a4d]"
+            >
+              <p className="mb-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[#1d2a4d]/65">
+                {readerUi.plainSummaryTitle}
+              </p>
+              <p>{resolvedPlainSummary}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Plain summary callout while reading summary aloud */}
+      {!audioUnavailableNotice &&
+        isReaderActive &&
+        readerState?.mode === 'summary' &&
+        resolvedPlainSummary && (
+          <div
+            data-testid="plain-summary-box"
+            dir={uiRtl ? 'rtl' : undefined}
+            className="no-print mb-3 rounded-xl border border-[#1d2a4d]/20 bg-amber-50/70 px-3.5 py-3 text-sm leading-relaxed text-[#1d2a4d]"
+          >
+            <p className="mb-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[#1d2a4d]/65">
+              {readerUi.plainSummaryTitle}
+            </p>
+            <p>{resolvedPlainSummary}</p>
+          </div>
+        )}
 
       {/* Letter Paper Body */}
       {isBusy && hasLetter && (
@@ -596,11 +770,11 @@ export function LetterCard({
               className="h-4 w-4 shrink-0 animate-spin text-[#b3261e]"
               aria-hidden="true"
             />
-            <span>Writing your letter…</span>
+            <span dir={uiRtl ? 'rtl' : undefined}>{ui.writingYourLetter}</span>
           </div>
           <div
             role="progressbar"
-            aria-label="Writing your letter"
+            aria-label={ui.writingYourLetter}
             className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1d2a4d]/15"
           >
             <div className="arzi-progress-bar h-full rounded-full bg-[#b3261e]" />
@@ -621,28 +795,32 @@ export function LetterCard({
                 className="h-5 w-5 shrink-0 animate-spin text-[#b3261e]"
                 aria-hidden="true"
               />
-              <span>Writing your letter…</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.writingYourLetter}</span>
             </div>
             <div
               role="progressbar"
-              aria-label="Writing your letter"
+              aria-label={ui.writingYourLetter}
               className="mx-auto mt-3 h-2 w-full max-w-xs overflow-hidden rounded-full bg-[#1d2a4d]/15"
             >
               <div className="arzi-progress-bar h-full rounded-full bg-[#b3261e]" />
             </div>
-            <p className="mt-2.5 text-xs font-medium text-[#1d2a4d]/70">
-              Checking your details and drafting your formal application…
+            <p
+              dir={uiRtl ? 'rtl' : undefined}
+              className="mt-2.5 text-xs font-medium text-[#1d2a4d]/70"
+            >
+              {ui.draftingSubtext}
             </p>
           </div>
         ) : (
-          <div className="no-print rounded-xl border border-dashed border-[#1d2a4d]/20 bg-white/70 p-6 text-center">
+          <div
+            dir={uiRtl ? 'rtl' : undefined}
+            className="no-print rounded-xl border border-dashed border-[#1d2a4d]/20 bg-white/70 p-6 text-center"
+          >
             <p className="font-heading text-base font-bold text-[#1d2a4d]">
-              Your formal letter will appear here
+              {ui.emptyLetterTitle}
             </p>
             <p className="mt-1.5 text-sm text-[#1d2a4d]/70">
-              Speak your problem on the left (or tap{' '}
-              <strong className="text-[#b3261e]">▶ Demo</strong>). Arzi will format
-              the official petition, read it back, and let you fix any part by voice.
+              {ui.emptyLetterBody}
             </p>
           </div>
         )
@@ -667,9 +845,37 @@ export function LetterCard({
           dir={letterIsRtl ? 'rtl' : undefined}
           onMouseUp={syncPaperSelection}
           onTouchEnd={syncPaperSelection}
-          className="print-letter-body font-letter break-words whitespace-pre-wrap rounded-xl border border-[#1d2a4d]/15 bg-white p-4 text-base leading-relaxed text-[#1d2a4d] shadow-inner sm:p-7"
+          className="print-letter-body font-letter space-y-4 break-words whitespace-pre-wrap rounded-xl border border-[#1d2a4d]/15 bg-white p-4 text-base leading-relaxed text-[#1d2a4d] shadow-inner sm:p-7"
         >
-          {renderLetterWithPlaceholders(letter, handlePlaceholderClick)}
+          {paragraphs.map((para) => {
+            const isHighlighted = activeParagraphIndex === para.index;
+            return (
+              <div
+                key={para.index}
+                ref={(el) => {
+                  if (el) {
+                    paragraphRefs.current.set(para.index, el);
+                  } else {
+                    paragraphRefs.current.delete(para.index);
+                  }
+                }}
+                data-testid={`letter-paragraph-${para.index}`}
+                data-active-paragraph={isHighlighted ? 'true' : undefined}
+                aria-current={isHighlighted ? 'true' : undefined}
+                className={`rounded-lg transition-colors duration-200 ${
+                  isHighlighted
+                    ? 'bg-amber-100/80 px-2.5 py-1.5 -mx-2.5 ring-2 ring-[#b3261e]/40'
+                    : ''
+                }`}
+              >
+                {renderLetterWithPlaceholders(
+                  para.text,
+                  para.start,
+                  handlePlaceholderClick
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -714,6 +920,19 @@ export function LetterCard({
 
       {/* Action Buttons */}
       <div className="no-print mt-5 flex flex-wrap items-center gap-2.5 border-t border-[#1d2a4d]/10 pt-4">
+        {onReadSummary && (
+          <button
+            type="button"
+            data-testid="read-summary-btn"
+            onClick={onReadSummary}
+            disabled={!hasLetter && !resolvedPlainSummary}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#b3261e] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#961f18] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <FileText className="h-4 w-4" aria-hidden="true" />
+            <span dir={uiRtl ? 'rtl' : undefined}>{readerUi.readSummary}</span>
+          </button>
+        )}
+
         <button
           type="button"
           data-testid="read-letter-btn"
@@ -722,7 +941,7 @@ export function LetterCard({
           className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#1d2a4d] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#141e38] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
         >
           <Volume2 className="h-4 w-4" aria-hidden="true" />
-          <span>Read it to me</span>
+          <span dir={uiRtl ? 'rtl' : undefined}>{readerUi.readFullLetter}</span>
         </button>
 
         <button
@@ -737,12 +956,12 @@ export function LetterCard({
           {isDownloadingPdf ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin text-[#b3261e]" aria-hidden="true" />
-              <span>Preparing PDF…</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.preparingPdf}</span>
             </>
           ) : (
             <>
               <Printer className="h-4 w-4" aria-hidden="true" />
-              <span>Download PDF</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.downloadPdf}</span>
             </>
           )}
         </button>
@@ -757,7 +976,7 @@ export function LetterCard({
             className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-emerald-700 bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap shrink-0"
           >
             <Share2 className="h-4 w-4" aria-hidden="true" />
-            <span>Share on WhatsApp</span>
+            <span dir={uiRtl ? 'rtl' : undefined}>{ui.shareWhatsApp}</span>
           </a>
         ) : (
           <button
@@ -767,7 +986,7 @@ export function LetterCard({
             className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-emerald-700/40 bg-emerald-700/40 px-4 py-2.5 text-sm font-bold text-white cursor-not-allowed opacity-55 whitespace-nowrap shrink-0"
           >
             <Share2 className="h-4 w-4" aria-hidden="true" />
-            <span>Share on WhatsApp</span>
+            <span dir={uiRtl ? 'rtl' : undefined}>{ui.shareWhatsApp}</span>
           </button>
         )}
 
@@ -781,12 +1000,12 @@ export function LetterCard({
           {copied ? (
             <>
               <Check className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-              <span>Copied</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.copied}</span>
             </>
           ) : (
             <>
               <Copy className="h-4 w-4" aria-hidden="true" />
-              <span>Copy text</span>
+              <span dir={uiRtl ? 'rtl' : undefined}>{ui.copyText}</span>
             </>
           )}
         </button>

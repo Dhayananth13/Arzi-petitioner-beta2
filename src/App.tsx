@@ -34,6 +34,8 @@ import {
 } from './utils/audio';
 import {
   BrowserSpeechHandle,
+  ChunkedReaderController,
+  ChunkedReaderState,
   buildDictionaryContext,
   createWakeWordListener,
   isBrowserSpeechRecognitionSupported,
@@ -41,8 +43,16 @@ import {
   requiresGeminiSpeechInput,
   runBrowserSpeechRecognition,
   speakWithGemini,
+  startChunkedGeminiReader,
   stopSpeaking,
 } from './utils/speech';
+import {
+  AUDIO_UNAVAILABLE_NOTICE,
+  DEFAULT_MAX_TTS_CHUNK_CHARS,
+  prepareLetterForSpeech,
+  prepareTextForSpeech,
+  splitTextIntoSpeechChunks,
+} from './utils/speechPrep';
 import {
   findFieldSelectionInLetter,
   getHandsFreeGreeting,
@@ -133,6 +143,7 @@ import {
   resolveStateToggleLanguage,
 } from './utils/letterLanguage';
 import {
+  LANGUAGE_DETECT_MIN_CONFIDENCE,
   NOISY_ROOM_SUGGESTION_THRESHOLD,
   VoiceDetailToConfirm,
   buildLanguageSwitchQuestion,
@@ -150,6 +161,11 @@ import {
   isVoiceNoiseMismatch,
   parseVoiceYesNo,
 } from './utils/voiceGuard';
+import {
+  buildSwitchedLanguageToast,
+  detectBrowserPreferredLanguage,
+  getUiStrings,
+} from './utils/uiStrings';
 
 const AI_THINK_TIMEOUT_MS = 25000;
 const HANDS_FREE_INACTIVITY_MS = 5 * 60 * 1000;
@@ -267,6 +283,15 @@ export default function App() {
   const [health, setHealth] = useState<HealthStatus>(
     () => cachedHealth?.data || { gemini: false }
   );
+  const [healthLoaded, setHealthLoaded] = useState<boolean>(() =>
+    Boolean(cachedHealth)
+  );
+  const [letterReaderState, setLetterReaderState] =
+    useState<ChunkedReaderState | null>(null);
+  const [audioUnavailableNotice, setAudioUnavailableNotice] = useState<
+    string | null
+  >(null);
+  const letterReaderControllerRef = useRef<ChunkedReaderController | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [applications, setApplications] = useState<SavedApplication[]>(() =>
@@ -276,9 +301,26 @@ export default function App() {
   const [hasDemoSession, setHasDemoSession] = useState(false);
   const { isInstallable, install: installPwa } = usePWAInstall();
 
-  const [selectedLanguages, setSelectedLanguages] = useState<LanguageCode[]>([
-    'hi',
-  ]);
+  // Single shared currentLanguage state for the entire app (Header, Hero, Chat, Mic, Case, Letter, Where to submit).
+  // Initialized strictly from navigator.languages (falls back to English with rotating hero heading).
+  const [browserLangInit] = useState(() => detectBrowserPreferredLanguage());
+  const [currentLanguage, setCurrentLanguageState] = useState<LanguageCode>(
+    () => browserLangInit.language
+  );
+  const selectedLanguages = useMemo<LanguageCode[]>(
+    () => [currentLanguage],
+    [currentLanguage]
+  );
+  const setSelectedLanguages = useCallback(
+    (next: LanguageCode[] | ((prev: LanguageCode[]) => LanguageCode[])) => {
+      setCurrentLanguageState((prev) => {
+        const resolved = typeof next === 'function' ? next([prev]) : next;
+        return resolved[0] || prev;
+      });
+    },
+    []
+  );
+  const ui = useMemo(() => getUiStrings(currentLanguage), [currentLanguage]);
   const [languageLocked, setLanguageLocked] = useState(false);
   const [noisyRoomMode, setNoisyRoomMode] = useState(false);
   const [languageSwitchToast, setLanguageSwitchToast] = useState<string | null>(null);
@@ -311,6 +353,7 @@ export default function App() {
   const pendingLanguageSwitchRef = useRef<LanguageCode | null>(null);
   const pendingVoiceConfirmRef = useRef<VoiceDetailToConfirm | null>(null);
   const consecutiveNoiseTurnsRef = useRef(0);
+  const lastTurnLowConfidenceRef = useRef(false);
 
   const userTextsForLetterLang = useMemo(
     () =>
@@ -513,16 +556,15 @@ export default function App() {
   }, []);
 
   const showLanguageToast = useCallback((code: LanguageCode) => {
-    const langInfo = LANGUAGE_OPTIONS_BY_CODE.get(code);
-    if (!langInfo) return;
+    const toastMessage = buildSwitchedLanguageToast(code);
     if (languageToastTimerRef.current !== null) {
       window.clearTimeout(languageToastTimerRef.current);
     }
-    setLanguageSwitchToast(`Switched to ${langInfo.nativeName}`);
+    setLanguageSwitchToast(toastMessage);
     languageToastTimerRef.current = window.setTimeout(() => {
       languageToastTimerRef.current = null;
       setLanguageSwitchToast(null);
-    }, 4000);
+    }, 5500);
   }, []);
 
   useEffect(() => {
@@ -548,9 +590,8 @@ export default function App() {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const primaryLang = selectedLanguages[0] || 'hi';
-    document.documentElement.lang = primaryLang;
-  }, [selectedLanguages]);
+    document.documentElement.lang = currentLanguage;
+  }, [currentLanguage]);
 
   const resetSaralTurnFlow = useCallback(() => {
     saralPendingQueueRef.current = [];
@@ -656,6 +697,7 @@ export default function App() {
     fetchHealthCached().then((data) => {
       if (!active) return;
       setHealth(data);
+      setHealthLoaded(true);
     });
     return () => {
       active = false;
@@ -827,6 +869,14 @@ export default function App() {
   ]);
 
   const hasGemini = health.gemini;
+  // Always try Gemini TTS (/api/tts) first unless /api/health explicitly confirmed no key.
+  const canUseGeminiTts = hasGemini || !healthLoaded;
+
+  const resetLetterReaderState = useCallback(() => {
+    letterReaderControllerRef.current = null;
+    setLetterReaderState(null);
+    setAudioUnavailableNotice(null);
+  }, []);
 
   const activeEngineLabel = useMemo(() => {
     if (settings.speechEngine === 'browser') {
@@ -885,15 +935,19 @@ export default function App() {
 
       const langCode =
         bcp47ToLanguageCode(lang) || selectedLanguagesRef.current[0] || 'hi';
-      const spokenText = isSaral ? simplifySpeechForSaral(text, langCode) : text;
+      const simplified = isSaral ? simplifySpeechForSaral(text, langCode) : text;
+      const spokenText = prepareTextForSpeech(simplified, langCode) || simplified;
+      letterReaderControllerRef.current = null;
+      setLetterReaderState(null);
       isSpeakingRef.current = true;
       setIsSpeaking(true);
       speakWithGemini({
         text: spokenText,
         lang,
         cacheKey,
-        useGemini: hasGemini,
+        useGemini: canUseGeminiTts,
         slow: isSaral,
+        mode: 'chat',
         onEnd: () => {
           isSpeakingRef.current = false;
           setIsSpeaking(false);
@@ -910,9 +964,9 @@ export default function App() {
       });
     },
     [
+      canUseGeminiTts,
       cancelActiveMicCapture,
       clearHandsFreeAutoListenTimer,
-      hasGemini,
       scheduleHandsFreeAutoListen,
       settings.speakReplies,
       stopWakeListener,
@@ -940,21 +994,24 @@ export default function App() {
       ? simplifySpeechForSaral(retryPrompt.text, langCode)
       : retryPrompt.text;
     clearHandsFreeAutoListenTimer();
+    letterReaderControllerRef.current = null;
+    setLetterReaderState(null);
     isSpeakingRef.current = true;
     setIsSpeaking(true);
     speakWithGemini({
       text: spokenText,
       lang: retryPrompt.lang,
       cacheKey: `retry:${retryPrompt.lang}`,
-      useGemini: hasGemini,
+      useGemini: canUseGeminiTts,
       slow: isSaral,
+      mode: 'chat',
       onEnd: () => {
         isSpeakingRef.current = false;
         setIsSpeaking(false);
       },
     });
     return { ...retryPrompt, text: spokenText };
-  }, [clearHandsFreeAutoListenTimer, hasGemini]);
+  }, [canUseGeminiTts, clearHandsFreeAutoListenTimer]);
 
   const callGeminiTranscribe = useCallback(
     async (audioBase64: string): Promise<string> => {
@@ -1419,10 +1476,15 @@ export default function App() {
         throw new Error('think_incomplete');
       }
 
-      // Respect Language Lock: never silently switch languages when locked,
-      // and never run language detection on messages shorter than 4 words.
+      // Respect Language Lock & noise guard: never silently switch languages when locked,
+      // never run language detection on messages shorter than 4 words, and ignore low-confidence voice turns.
       let effectiveLanguages: LanguageCode[] = activeLanguages;
-      if (!languageLockedRef.current && countWords(userMessage.text) >= 4) {
+      const userWordCount = countWords(userMessage.text);
+      if (
+        !languageLockedRef.current &&
+        !lastTurnLowConfidenceRef.current &&
+        userWordCount >= 4
+      ) {
         const detectedObj = detectLanguageWithConfidence(userMessage.text);
         const aiLangCode = bcp47ToLanguageCode(
           typeof data.reply_language === 'string' ? data.reply_language : null
@@ -1435,9 +1497,10 @@ export default function App() {
             showLanguageToast(resolvedLangCode);
           }
           if (
-            detectedObj &&
-            detectedObj.wordCount >= 6 &&
-            detectedObj.confidence === 'high'
+            (detectedObj &&
+              detectedObj.wordCount >= 6 &&
+              detectedObj.confidence === 'high') ||
+            (!detectedObj && userWordCount >= 6 && Boolean(aiLangCode))
           ) {
             languageLockedRef.current = true;
             setLanguageLocked(true);
@@ -2101,18 +2164,24 @@ export default function App() {
       }
 
       // Language Lock evaluation:
-      // - Never runs language detection on < 4 words.
+      // - Never runs language detection on < 4 words or low-confidence voice transcripts.
       // - Locks on first real message (6+ words, high confidence) or manual chip pick.
-      // - Explicit switch ("switch to Tamil", "Tamil mein bolo") switches & locks immediately.
-      // - When locked, only asks "Should I switch to Tamil?" after 2 consecutive 6+ word high-confidence turns.
+      // - Explicit switch ("switch to Tamil", "Tamil mein bolo", "Tamil-la pesunga") switches & locks immediately.
+      // - When locked, only asks "Should I switch to ಕನ್ನಡ?" after 2 consecutive 6+ word high-confidence turns.
+      lastTurnLowConfidenceRef.current =
+        typeof voiceMeta?.confidence === 'number' &&
+        Number.isFinite(voiceMeta.confidence) &&
+        voiceMeta.confidence > 0 &&
+        voiceMeta.confidence < LANGUAGE_DETECT_MIN_CONFIDENCE;
       const langDecision = evaluateLanguageLockTurn(
         {
-          currentLang: selectedLanguages[0] || 'hi',
+          currentLang: selectedLanguages[0] || 'en',
           locked: languageLockedRef.current,
           otherLangStreakLang: otherLangStreakRef.current.lang,
           otherLangStreakCount: otherLangStreakRef.current.count,
         },
-        cleanText
+        cleanText,
+        voiceMeta?.confidence ?? null
       );
       otherLangStreakRef.current = {
         lang: langDecision.nextState.otherLangStreakLang,
@@ -3426,6 +3495,11 @@ export default function App() {
 
   const handleManualLetterChange = useCallback(
     (nextLetter: string) => {
+      if (letterReaderControllerRef.current) {
+        letterReaderControllerRef.current.stop();
+        letterReaderControllerRef.current = null;
+        setLetterReaderState(null);
+      }
       setCaseState((prev) => (prev ? { ...prev, letter: nextLetter } : prev));
       clearLetterEditTimer();
 
@@ -3814,6 +3888,7 @@ export default function App() {
     consecutiveNoSpeechTurnsRef.current = 0;
     cancelActiveMicCapture();
     stopSpeaking();
+    resetLetterReaderState();
 
     isRecordingRef.current = false;
     isBusyRef.current = false;
@@ -3847,6 +3922,7 @@ export default function App() {
     resetFeedbackFlow();
     startEffortIfNeeded();
     stopSpeaking();
+    resetLetterReaderState();
     manualLetterLangRef.current = null;
     setManualLetterLang(null);
     setFallbackNotice(null);
@@ -3965,9 +4041,47 @@ export default function App() {
     demoTimersRef.current = [t1, t1Remove, t2, t3, t4];
   };
 
-  const handleReadLetterAloud = () => {
+  const plainSummaryForCard = useMemo(() => {
+    if (!caseState) return '';
+    const spokenLang: LanguageCode =
+      selectedLanguages[0] ||
+      bcp47ToLanguageCode(caseState.reply_language) ||
+      'en';
+    const summaryLang = bcp47ToLanguageCode(caseState.reply_language);
+    if (caseState.summary_spoken?.trim() && summaryLang === spokenLang) {
+      return caseState.summary_spoken.trim();
+    }
+    return buildLocalizedPlainSummary(caseState, spokenLang);
+  }, [caseState, selectedLanguages]);
+
+  const handleStopLetterReading = useCallback(() => {
+    if (letterReaderControllerRef.current) {
+      letterReaderControllerRef.current.stop();
+      letterReaderControllerRef.current = null;
+    } else {
+      stopSpeaking();
+    }
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    setLetterReaderState(null);
+  }, []);
+
+  const handlePauseLetterReading = useCallback(() => {
+    letterReaderControllerRef.current?.pause();
+  }, []);
+
+  const handleResumeLetterReading = useCallback(() => {
+    letterReaderControllerRef.current?.resume();
+  }, []);
+
+  const handleReadSummaryAloud = useCallback(() => {
     if (!caseState) return;
-    readFullLetterNextRef.current = false;
+    setAudioUnavailableNotice(null);
+    clearHandsFreeAutoListenTimer();
+    stopWakeListener();
+    if (isRecordingRef.current) {
+      cancelActiveMicCapture();
+    }
 
     const spokenLang: LanguageCode =
       selectedLanguages[0] ||
@@ -3976,50 +4090,139 @@ export default function App() {
     const spokenBcp47 =
       LANGUAGE_OPTIONS_BY_CODE.get(spokenLang)?.bcp47 || 'hi-IN';
 
-    // "Read it to me" reads the formal letter in the letter's language;
-    // the plain summary is always spoken in the user's spoken language.
-    if (caseState.letter.trim()) {
-      const letterLang: LanguageCode =
-        caseState.letterLanguage ||
-        detectLanguageFromText(caseState.letter) ||
-        activeLetterLanguage ||
-        'en';
-      const letterBcp47 = getLetterLanguageMeta(letterLang).bcp47;
-      isSpeakingRef.current = true;
-      setIsSpeaking(true);
-      speakWithGemini({
-        text: caseState.letter.trim(),
-        lang: letterBcp47,
-        cacheKey: `full-letter:${letterLang}:${caseState.doc_type}:${caseState.letter.length}:${caseState.letter.slice(0, 80)}`,
-        useGemini: hasGemini,
-        slow: saralModeRef.current,
-        onEnd: () => {
-          isSpeakingRef.current = false;
-          setIsSpeaking(false);
-        },
-      });
+    const rawSummary =
+      plainSummaryForCard ||
+      buildLocalizedPlainSummary(caseState, spokenLang);
+    const simplified = saralModeRef.current
+      ? simplifySpeechForSaral(rawSummary, spokenLang)
+      : rawSummary;
+    const preparedText = prepareTextForSpeech(simplified, spokenLang) || simplified;
+    const rawChunks = splitTextIntoSpeechChunks(
+      preparedText,
+      DEFAULT_MAX_TTS_CHUNK_CHARS
+    );
+    const chunks = rawChunks.map((text, idx) => ({
+      index: idx,
+      paragraphIndex: 0,
+      text,
+    }));
+
+    if (chunks.length === 0) return;
+
+    isSpeakingRef.current = true;
+    setIsSpeaking(true);
+    const controller = startChunkedGeminiReader({
+      chunks,
+      totalParagraphs: 1,
+      lang: spokenBcp47,
+      cacheKeyPrefix: `summary:${caseState.doc_type}:${spokenLang}:${preparedText.length}:${preparedText.slice(0, 60)}`,
+      useGemini: canUseGeminiTts,
+      slow: saralModeRef.current,
+      mode: 'summary',
+      onStateChange: (nextState) => {
+        setLetterReaderState(nextState.status === 'idle' ? null : nextState);
+        const speakingNow =
+          nextState.status === 'playing' || nextState.status === 'loading';
+        isSpeakingRef.current = speakingNow;
+        setIsSpeaking(speakingNow);
+      },
+      onEnd: () => {
+        if (letterReaderControllerRef.current === controller) {
+          letterReaderControllerRef.current = null;
+        }
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        setLetterReaderState(null);
+      },
+      onNoVoiceAvailable: () => {
+        setAudioUnavailableNotice(AUDIO_UNAVAILABLE_NOTICE);
+      },
+    });
+    letterReaderControllerRef.current = controller;
+  }, [
+    canUseGeminiTts,
+    cancelActiveMicCapture,
+    caseState,
+    clearHandsFreeAutoListenTimer,
+    plainSummaryForCard,
+    selectedLanguages,
+    stopWakeListener,
+  ]);
+
+  const handleReadLetterAloud = useCallback(() => {
+    if (!caseState) return;
+    readFullLetterNextRef.current = false;
+
+    // If no letter text exists yet, read the plain summary in the user's spoken language
+    if (!caseState.letter.trim()) {
+      handleReadSummaryAloud();
       return;
     }
 
-    const summaryLang = bcp47ToLanguageCode(caseState.reply_language);
-    const textToSpeak =
-      caseState.summary_spoken?.trim() && summaryLang === spokenLang
-        ? caseState.summary_spoken.trim()
-        : buildLocalizedPlainSummary(caseState, spokenLang);
+    setAudioUnavailableNotice(null);
+    clearHandsFreeAutoListenTimer();
+    stopWakeListener();
+    if (isRecordingRef.current) {
+      cancelActiveMicCapture();
+    }
+
+    const letterLang: LanguageCode =
+      caseState.letterLanguage ||
+      detectLanguageFromText(caseState.letter) ||
+      activeLetterLanguage ||
+      'en';
+    const letterBcp47 = getLetterLanguageMeta(letterLang).bcp47;
+
+    // Prepare audio-only speech chunks (~400 chars max per paragraph) without ever mutating caseState.letter
+    const prepared = prepareLetterForSpeech(
+      caseState.letter,
+      letterLang,
+      DEFAULT_MAX_TTS_CHUNK_CHARS
+    );
+    if (prepared.chunks.length === 0) {
+      handleReadSummaryAloud();
+      return;
+    }
+
     isSpeakingRef.current = true;
     setIsSpeaking(true);
-    speakWithGemini({
-      text: textToSpeak,
-      lang: spokenBcp47,
-      cacheKey: `letter:${caseState.doc_type}:${spokenLang}:${textToSpeak.length}:${textToSpeak.slice(0, 80)}`,
-      useGemini: hasGemini,
+    const controller = startChunkedGeminiReader({
+      chunks: prepared.chunks,
+      totalParagraphs: prepared.paragraphs.length,
+      lang: letterBcp47,
+      cacheKeyPrefix: `full-letter:${letterLang}:${caseState.doc_type}:${caseState.letter.length}:${caseState.letter.slice(0, 60)}`,
+      useGemini: canUseGeminiTts,
       slow: saralModeRef.current,
+      mode: 'letter',
+      onStateChange: (nextState) => {
+        setLetterReaderState(nextState.status === 'idle' ? null : nextState);
+        const speakingNow =
+          nextState.status === 'playing' || nextState.status === 'loading';
+        isSpeakingRef.current = speakingNow;
+        setIsSpeaking(speakingNow);
+      },
       onEnd: () => {
+        if (letterReaderControllerRef.current === controller) {
+          letterReaderControllerRef.current = null;
+        }
         isSpeakingRef.current = false;
         setIsSpeaking(false);
+        setLetterReaderState(null);
+      },
+      onNoVoiceAvailable: () => {
+        setAudioUnavailableNotice(AUDIO_UNAVAILABLE_NOTICE);
       },
     });
-  };
+    letterReaderControllerRef.current = controller;
+  }, [
+    activeLetterLanguage,
+    canUseGeminiTts,
+    cancelActiveMicCapture,
+    caseState,
+    clearHandsFreeAutoListenTimer,
+    handleReadSummaryAloud,
+    stopWakeListener,
+  ]);
 
   const handleSelectLetterLanguage = useCallback(
     async (targetLang: LanguageCode) => {
@@ -4113,6 +4316,13 @@ export default function App() {
 
   const handleReadSubmissionGuideAloud = useCallback(() => {
     if (!caseState) return;
+    setAudioUnavailableNotice(null);
+    clearHandsFreeAutoListenTimer();
+    stopWakeListener();
+    if (isRecordingRef.current) {
+      cancelActiveMicCapture();
+    }
+
     const langCode: LanguageCode =
       selectedLanguages[0] ||
       bcp47ToLanguageCode(caseState.reply_language) ||
@@ -4127,19 +4337,61 @@ export default function App() {
       langCode,
       submissionChecklistRef.current
     );
-    const speechText = saralModeRef.current
+    const simplified = saralModeRef.current
       ? simplifySpeechForSaral(rawScript, langCode)
       : rawScript;
+    const preparedText = prepareTextForSpeech(simplified, langCode) || simplified;
+    const rawChunks = splitTextIntoSpeechChunks(
+      preparedText,
+      DEFAULT_MAX_TTS_CHUNK_CHARS
+    );
+    const chunks = rawChunks.map((text, idx) => ({
+      index: idx,
+      paragraphIndex: 0,
+      text,
+    }));
+
+    if (chunks.length === 0) return;
+
+    letterReaderControllerRef.current = null;
+    setLetterReaderState(null);
+    isSpeakingRef.current = true;
     setIsSpeaking(true);
-    speakWithGemini({
-      text: speechText,
+    const controller = startChunkedGeminiReader({
+      chunks,
+      totalParagraphs: 1,
       lang: bcp47,
-      cacheKey: `submit-guide:${caseState.doc_type}:${langCode}:${saralModeRef.current ? 'saral' : 'std'}:${speechText.length}:${speechText.slice(0, 80)}`,
-      useGemini: hasGemini,
+      cacheKeyPrefix: `submit-guide:${caseState.doc_type}:${langCode}:${saralModeRef.current ? 'saral' : 'std'}:${preparedText.length}`,
+      useGemini: canUseGeminiTts,
       slow: saralModeRef.current,
-      onEnd: () => setIsSpeaking(false),
+      mode: 'guide',
+      onStateChange: (nextState) => {
+        const speakingNow =
+          nextState.status === 'playing' || nextState.status === 'loading';
+        isSpeakingRef.current = speakingNow;
+        setIsSpeaking(speakingNow);
+      },
+      onEnd: () => {
+        if (letterReaderControllerRef.current === controller) {
+          letterReaderControllerRef.current = null;
+        }
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+      },
+      onNoVoiceAvailable: () => {
+        setAudioUnavailableNotice(AUDIO_UNAVAILABLE_NOTICE);
+      },
     });
-  }, [caseState, hasGemini, selectedLanguages, userTextsForLetterLang]);
+    letterReaderControllerRef.current = controller;
+  }, [
+    canUseGeminiTts,
+    cancelActiveMicCapture,
+    caseState,
+    clearHandsFreeAutoListenTimer,
+    selectedLanguages,
+    stopWakeListener,
+    userTextsForLetterLang,
+  ]);
 
   const handleRecordSubmitted = useCallback(
     (channel: 'pdf' | 'whatsapp' = 'whatsapp') => {
@@ -4188,11 +4440,12 @@ export default function App() {
         const speakQuestion = () => {
           setIsSpeaking(true);
           speakWithGemini({
-            text: promptText,
+            text: prepareTextForSpeech(promptText, langCode) || promptText,
             lang: bcp47,
             cacheKey: `fb-ask:${langCode}:${saralModeRef.current ? 'saral' : 'std'}`,
-            useGemini: hasGemini,
+            useGemini: canUseGeminiTts,
             slow: saralModeRef.current,
+            mode: 'chat',
             onEnd: () => setIsSpeaking(false),
           });
         };
@@ -4213,7 +4466,7 @@ export default function App() {
 
       setStatusText('Saved to My applications (Submitted)');
     },
-    [caseState, hasDemoSession, hasGemini, selectedLanguages]
+    [canUseGeminiTts, caseState, hasDemoSession, selectedLanguages]
   );
 
   const handleOpenApplication = useCallback(
@@ -4225,6 +4478,7 @@ export default function App() {
       resetSubmissionChecklist();
       resetFeedbackFlow();
       stopSpeaking();
+      resetLetterReaderState();
       setIsSpeaking(false);
       setIsDemoRunning(false);
       setApplicationsOpen(false);
@@ -4282,6 +4536,7 @@ export default function App() {
       resetFeedbackFlow();
       startEffortIfNeeded();
       stopSpeaking();
+      resetLetterReaderState();
       setIsSpeaking(false);
       setIsDemoRunning(false);
       setApplicationsOpen(false);
@@ -4480,6 +4735,7 @@ export default function App() {
         Skip to main content
       </a>
       <Header
+        language={currentLanguage}
         activeEngineLabel={activeEngineLabel}
         isDemoRunning={isDemoRunning}
         applicationsCount={applications.length}
@@ -4499,6 +4755,8 @@ export default function App() {
         className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 outline-none sm:px-6 sm:py-6"
       >
         <HeroShowcase
+          language={currentLanguage}
+          rotateHeading={currentLanguage === 'en' && !languageLocked}
           onStartSpeaking={scrollToWorkspace}
           onRunDemo={handleRunDemo}
         />
@@ -4522,7 +4780,9 @@ export default function App() {
               isRecording={isRecording}
               isBusy={isBusy}
               isSpeaking={isSpeaking}
-              statusText={statusText}
+              statusText={
+                statusText === 'Ready to listen' ? ui.readyToListen : statusText
+              }
               fallbackNotice={fallbackNotice}
               showTemplateFallback={showTemplateFallback}
               onToggleMic={handleToggleMic}
@@ -4539,11 +4799,9 @@ export default function App() {
               onUseTemplateFallback={handleUseTemplateFallback}
               onStopSpeaking={() => {
                 clearHandsFreeAutoListenTimer();
-                stopSpeaking();
-                isSpeakingRef.current = false;
-                setIsSpeaking(false);
+                handleStopLetterReading();
                 if (handsFreeEnabledRef.current && !handsFreePausedRef.current) {
-                  pauseHandsFreeLoop("Paused, say 'Arzi' or tap to continue");
+                  pauseHandsFreeLoop(ui.pausedPrompt);
                 }
               }}
               focusTypingSignal={focusTypingSignal}
@@ -4565,6 +4823,7 @@ export default function App() {
 
           <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
             <CaseCard
+              language={currentLanguage}
               caseState={caseState}
               dictionaryContext={dictionaryContext}
               userTexts={userTextsForLetterLang}
@@ -4574,8 +4833,13 @@ export default function App() {
             <LetterCard
               letter={caseState?.letter || ''}
               summarySpoken={caseState?.summary_spoken || ''}
-              replyLanguage={caseState?.reply_language || 'hi-IN'}
-              selectedLanguage={selectedLanguages[0] || 'hi'}
+              plainSummaryText={plainSummaryForCard}
+              replyLanguage={
+                caseState?.reply_language ||
+                LANGUAGE_OPTIONS_BY_CODE.get(currentLanguage)?.bcp47 ||
+                'en-IN'
+              }
+              selectedLanguage={currentLanguage}
               activeLetterLanguage={activeLetterLanguage}
               stateOfficialLanguage={stateOfficialLanguage}
               isOfflineEnglishFallback={Boolean(caseState?.isOfflineEnglishFallback)}
@@ -4589,11 +4853,17 @@ export default function App() {
               externalSelection={externalLetterSelection}
               effortSnapshot={readyEffortSnapshot}
               saralMode={saralMode}
+              readerState={letterReaderState}
+              audioUnavailableNotice={audioUnavailableNotice}
               onChangeLetter={handleManualLetterChange}
               onSelectLetterLanguage={(lang) => {
                 void handleSelectLetterLanguage(lang);
               }}
               onReadAloud={handleReadLetterAloud}
+              onReadSummary={handleReadSummaryAloud}
+              onPauseReading={handlePauseLetterReading}
+              onResumeReading={handleResumeLetterReading}
+              onStopReading={handleStopLetterReading}
               onToggleVoiceEdit={handleToggleVoiceEdit}
               onRecordSubmitted={handleRecordSubmitted}
             />
@@ -4601,7 +4871,7 @@ export default function App() {
               <WhereToSubmitCard
                 caseState={caseState}
                 userTexts={userTextsForLetterLang}
-                selectedLanguage={selectedLanguages[0] || 'hi'}
+                selectedLanguage={currentLanguage}
                 checklist={submissionChecklist}
                 onToggleChecklistItem={handleToggleChecklistItem}
                 onReadAloud={handleReadSubmissionGuideAloud}

@@ -92,64 +92,118 @@ export function extractUserName(fields: CaseField[]): {
   };
 }
 
-interface VoiceIndex {
-  exact: Map<string, SpeechSynthesisVoice>;
-  byPrefix: Map<string, SpeechSynthesisVoice>;
+const PREFERRED_VOICE_NAME_REGEX = /\b(google|natural|neural)\b/i;
+
+export interface BrowserVoiceLike {
+  name: string;
+  lang: string;
+  localService?: boolean;
 }
 
-let cachedVoiceIndex: VoiceIndex | null = null;
+/**
+ * Picks the best available browser speechSynthesis voice for a target language.
+ * Prefers voices with "Google", "Natural", or "Neural" in the name (exact BCP-47 first,
+ * then language prefix). Returns null if no voice matches the requested language.
+ */
+export function pickBestBrowserVoice<T extends BrowserVoiceLike>(
+  voices: readonly T[],
+  lang: string
+): T | null {
+  if (!voices || voices.length === 0) return null;
+  const lowerLang = (lang || 'en-IN').trim().toLowerCase().replace(/_/g, '-');
+  const langPrefix = lowerLang.split('-')[0] || 'en';
+
+  const candidates = voices.filter((voice) => {
+    const vLang = (voice.lang || '').trim().toLowerCase().replace(/_/g, '-');
+    return vLang === lowerLang || vLang.startsWith(`${langPrefix}-`) || vLang === langPrefix;
+  });
+
+  if (candidates.length === 0) return null;
+
+  const scoreVoice = (voice: T): number => {
+    const vLang = (voice.lang || '').trim().toLowerCase().replace(/_/g, '-');
+    const isExact = vLang === lowerLang;
+    const isHighQuality = PREFERRED_VOICE_NAME_REGEX.test(voice.name || '');
+    let score = 0;
+    if (isHighQuality) score += 100;
+    if (isExact) score += 30;
+    if (/natural|neural/i.test(voice.name || '')) score += 10;
+    if (/google/i.test(voice.name || '')) score += 8;
+    return score;
+  };
+
+  let best = candidates[0];
+  let bestScore = scoreVoice(best);
+  for (let i = 1; i < candidates.length; i += 1) {
+    const s = scoreVoice(candidates[i]);
+    if (s > bestScore) {
+      best = candidates[i];
+      bestScore = s;
+    }
+  }
+  return best;
+}
+
+let cachedVoices: SpeechSynthesisVoice[] = [];
 let voicesListenerAttached = false;
 
-function getVoiceIndex(): VoiceIndex {
-  if (cachedVoiceIndex && cachedVoiceIndex.exact.size > 0) {
-    return cachedVoiceIndex;
+function getBrowserVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
   }
-
-  const exact = new Map<string, SpeechSynthesisVoice>();
-  const byPrefix = new Map<string, SpeechSynthesisVoice>();
-
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    if (!voicesListenerAttached) {
-      voicesListenerAttached = true;
-      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
-        cachedVoiceIndex = null;
-      });
-    }
-    const voices = window.speechSynthesis.getVoices();
-    for (const voice of voices) {
-      const fullTag = voice.lang.toLowerCase();
-      if (!exact.has(fullTag)) exact.set(fullTag, voice);
-      const prefix = fullTag.split('-')[0];
-      if (prefix && !byPrefix.has(prefix)) byPrefix.set(prefix, voice);
-    }
+  if (!voicesListenerAttached) {
+    voicesListenerAttached = true;
+    window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+      try {
+        cachedVoices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        cachedVoices = [];
+      }
+    });
   }
-
-  cachedVoiceIndex = { exact, byPrefix };
-  return cachedVoiceIndex;
+  try {
+    const live = window.speechSynthesis.getVoices() || [];
+    if (live.length > 0) {
+      cachedVoices = live;
+    }
+  } catch {
+    // Ignore getVoices error
+  }
+  return cachedVoices;
 }
 
 export function speakText(
   text: string,
   lang = 'hi-IN',
   onEnd?: () => void,
-  rate = 0.95
+  rate = 0.9,
+  onNoVoiceAvailable?: () => void
 ): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
+    if (text.trim()) {
+      onNoVoiceAvailable?.();
+    }
     onEnd?.();
     return false;
   }
 
   try {
+    const voices = getBrowserVoices();
+    const matchedVoice = pickBestBrowserVoice(voices, lang);
+
+    // If the device has voices loaded and none support this language, report unavailable
+    // rather than speaking gibberish in a mismatched language voice.
+    if (voices.length > 0 && !matchedVoice) {
+      onNoVoiceAvailable?.();
+      onEnd?.();
+      return false;
+    }
+
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
     utterance.rate = rate;
 
-    const voiceIndex = getVoiceIndex();
-    const lowerLang = lang.toLowerCase();
-    const langPrefix = lowerLang.split('-')[0];
-    const matchedVoice =
-      voiceIndex.exact.get(lowerLang) || voiceIndex.byPrefix.get(langPrefix);
     if (matchedVoice) {
       utterance.voice = matchedVoice;
     }
@@ -159,18 +213,21 @@ export function speakText(
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {
+    onNoVoiceAvailable?.();
     onEnd?.();
     return false;
   }
 }
 
-const MAX_TTS_CACHE_ENTRIES = 40;
+const MAX_TTS_CACHE_ENTRIES = 60;
 const ttsAudioCache = new Map<string, string>();
 const ttsInFlight = new Map<string, Promise<string | null>>();
 
 let activePlaybackId = 0;
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeTtsAbort: AbortController | null = null;
+let activeChunkAborts: Set<AbortController> = new Set();
+let activeReaderStopHook: (() => void) | null = null;
 
 function setCachedTtsUrl(key: string, objectUrl: string) {
   if (ttsAudioCache.has(key)) {
@@ -203,6 +260,16 @@ function setCachedTtsUrl(key: string, objectUrl: string) {
 export function stopSpeaking() {
   activePlaybackId += 1;
 
+  if (activeReaderStopHook) {
+    const hook = activeReaderStopHook;
+    activeReaderStopHook = null;
+    try {
+      hook();
+    } catch {
+      // Ignore hook errors
+    }
+  }
+
   if (activeTtsAbort) {
     try {
       activeTtsAbort.abort();
@@ -211,6 +278,15 @@ export function stopSpeaking() {
     }
     activeTtsAbort = null;
   }
+
+  for (const ctrl of activeChunkAborts) {
+    try {
+      ctrl.abort();
+    } catch {
+      // Ignore abort errors
+    }
+  }
+  activeChunkAborts.clear();
 
   if (activeAudioEl) {
     try {
@@ -233,6 +309,8 @@ export function stopSpeaking() {
   }
 }
 
+export type GeminiTtsMode = 'letter' | 'summary' | 'guide' | 'chat';
+
 export interface SpeakWithGeminiOptions {
   text: string;
   lang?: string;
@@ -240,8 +318,10 @@ export interface SpeakWithGeminiOptions {
   useGemini: boolean;
   slow?: boolean;
   rate?: number;
+  mode?: GeminiTtsMode;
   headers?: Record<string, string>;
   onEnd?: () => void;
+  onNoVoiceAvailable?: () => void;
 }
 
 async function fetchGeminiTtsAudioUrl(
@@ -249,6 +329,7 @@ async function fetchGeminiTtsAudioUrl(
   text: string,
   lang: string,
   slow: boolean,
+  mode: GeminiTtsMode,
   headers: Record<string, string>,
   signal: AbortSignal
 ): Promise<string | null> {
@@ -266,7 +347,7 @@ async function fetchGeminiTtsAudioUrl(
           'Content-Type': 'application/json',
           ...headers,
         },
-        body: JSON.stringify({ text, language: lang, slow }),
+        body: JSON.stringify({ text, language: lang, slow, mode }),
         signal,
       });
 
@@ -299,8 +380,10 @@ export function speakWithGemini({
   useGemini,
   slow = false,
   rate,
+  mode = 'chat',
   headers = {},
   onEnd,
+  onNoVoiceAvailable,
 }: SpeakWithGeminiOptions): void {
   const cleanText = text.trim();
   stopSpeaking();
@@ -310,7 +393,7 @@ export function speakWithGemini({
     return;
   }
 
-  const effectiveRate = rate ?? (slow ? 0.78 : 0.95);
+  const effectiveRate = rate ?? (slow ? 0.8 : 0.9);
   const playbackId = activePlaybackId;
 
   const finishIfCurrent = () => {
@@ -321,7 +404,11 @@ export function speakWithGemini({
 
   const fallbackToBrowser = () => {
     if (playbackId !== activePlaybackId) return;
-    speakText(cleanText, lang, finishIfCurrent, effectiveRate);
+    speakText(cleanText, lang, finishIfCurrent, effectiveRate, () => {
+      if (playbackId === activePlaybackId) {
+        onNoVoiceAvailable?.();
+      }
+    });
   };
 
   if (!useGemini || typeof Audio === 'undefined') {
@@ -329,7 +416,7 @@ export function speakWithGemini({
     return;
   }
 
-  const resolvedKey = `${slow ? 'slow::' : ''}${cacheKey ? `${cacheKey}::` : ''}${lang.toLowerCase()}::${cleanText}`;
+  const resolvedKey = `${mode}::${slow ? 'slow::' : ''}${cacheKey ? `${cacheKey}::` : ''}${lang.toLowerCase()}::${cleanText}`;
   const controller = new AbortController();
   activeTtsAbort = controller;
 
@@ -338,6 +425,7 @@ export function speakWithGemini({
     cleanText,
     lang,
     slow,
+    mode,
     headers,
     controller.signal
   ).then((audioUrl) => {
@@ -354,7 +442,7 @@ export function speakWithGemini({
     try {
       const audio = new Audio(audioUrl);
       if (slow) {
-        audio.playbackRate = 0.85;
+        audio.playbackRate = 0.88;
       }
       activeAudioEl = audio;
 
@@ -378,6 +466,306 @@ export function speakWithGemini({
       fallbackToBrowser();
     }
   });
+}
+
+export interface ChunkedReaderItem {
+  index: number;
+  paragraphIndex: number;
+  text: string;
+}
+
+export interface ChunkedReaderState {
+  status: 'idle' | 'loading' | 'playing' | 'paused';
+  mode: 'letter' | 'summary' | 'guide';
+  chunkIndex: number;
+  totalChunks: number;
+  paragraphIndex: number | null;
+  totalParagraphs: number;
+}
+
+export interface ChunkedReaderController {
+  pause: () => void;
+  resume: () => void;
+  stop: () => void;
+}
+
+export interface StartChunkedGeminiReaderOptions {
+  chunks: readonly ChunkedReaderItem[];
+  totalParagraphs: number;
+  lang: string;
+  cacheKeyPrefix: string;
+  useGemini: boolean;
+  slow?: boolean;
+  mode?: 'letter' | 'summary' | 'guide';
+  headers?: Record<string, string>;
+  onStateChange: (state: ChunkedReaderState) => void;
+  onEnd?: () => void;
+  onNoVoiceAvailable?: () => void;
+}
+
+/**
+ * Plays a multi-paragraph letter or guide seamlessly via Gemini TTS (/api/tts):
+ * - Requests chunk 0 and starts playing immediately.
+ * - Prefetches upcoming chunks (up to 2 ahead) in the background so transitions have no gaps.
+ * - Supports Play/Pause/Stop and emits live paragraphIndex for letter highlighting.
+ * - Falls back to best browser voice (Google/Natural/Neural, rate 0.9) only if Gemini TTS fails.
+ */
+export function startChunkedGeminiReader({
+  chunks,
+  totalParagraphs,
+  lang,
+  cacheKeyPrefix,
+  useGemini,
+  slow = false,
+  mode = 'letter',
+  headers = {},
+  onStateChange,
+  onEnd,
+  onNoVoiceAvailable,
+}: StartChunkedGeminiReaderOptions): ChunkedReaderController {
+  stopSpeaking();
+
+  const idleState: ChunkedReaderState = {
+    status: 'idle',
+    mode,
+    chunkIndex: 0,
+    totalChunks: 0,
+    paragraphIndex: null,
+    totalParagraphs: 0,
+  };
+
+  if (!chunks.length || typeof window === 'undefined') {
+    onStateChange(idleState);
+    onEnd?.();
+    return { pause: () => undefined, resume: () => undefined, stop: () => undefined };
+  }
+
+  const playbackId = activePlaybackId;
+  const effectiveRate = slow ? 0.8 : 0.9;
+  const prefetchedPromises = new Map<number, Promise<string | null>>();
+
+  let currentIdx = 0;
+  let isPaused = false;
+  let usingBrowserFallback = false;
+  let resumeAfterLoad = false;
+
+  const isAlive = () => playbackId === activePlaybackId;
+
+  const emitState = (status: ChunkedReaderState['status'], idx: number) => {
+    if (!isAlive()) return;
+    const item = chunks[idx];
+    onStateChange({
+      status,
+      mode,
+      chunkIndex: idx,
+      totalChunks: chunks.length,
+      paragraphIndex: item ? item.paragraphIndex : null,
+      totalParagraphs: Math.max(totalParagraphs, 1),
+    });
+  };
+
+  const finishAll = () => {
+    if (!isAlive()) return;
+    if (activeReaderStopHook === cleanupOnStop) {
+      activeReaderStopHook = null;
+    }
+    onStateChange(idleState);
+    onEnd?.();
+  };
+
+  const cleanupOnStop = () => {
+    onStateChange(idleState);
+  };
+  activeReaderStopHook = cleanupOnStop;
+
+  const prefetchChunk = (idx: number): Promise<string | null> => {
+    if (idx < 0 || idx >= chunks.length) return Promise.resolve(null);
+    const existing = prefetchedPromises.get(idx);
+    if (existing) return existing;
+
+    if (!useGemini || typeof Audio === 'undefined') {
+      const nullPromise = Promise.resolve(null);
+      prefetchedPromises.set(idx, nullPromise);
+      return nullPromise;
+    }
+
+    const chunk = chunks[idx];
+    const cacheKey = `${mode}::${slow ? 'slow::' : ''}${cacheKeyPrefix}::${idx}::${lang.toLowerCase()}::${chunk.text}`;
+    const ctrl = new AbortController();
+    activeChunkAborts.add(ctrl);
+
+    const p = fetchGeminiTtsAudioUrl(
+      cacheKey,
+      chunk.text,
+      lang,
+      slow,
+      mode,
+      headers,
+      ctrl.signal
+    ).finally(() => {
+      activeChunkAborts.delete(ctrl);
+    });
+
+    prefetchedPromises.set(idx, p);
+    return p;
+  };
+
+  const playChunkAt = (idx: number) => {
+    if (!isAlive()) return;
+    if (idx >= chunks.length) {
+      finishAll();
+      return;
+    }
+
+    currentIdx = idx;
+    const chunk = chunks[idx];
+
+    // Prefetch next 2 chunks in background for gapless playback
+    if (idx + 1 < chunks.length) void prefetchChunk(idx + 1);
+    if (idx + 2 < chunks.length) void prefetchChunk(idx + 2);
+
+    const playWithBrowserFallback = () => {
+      if (!isAlive()) return;
+      usingBrowserFallback = true;
+      if (isPaused) {
+        emitState('paused', idx);
+        return;
+      }
+      emitState('playing', idx);
+      let voiceUnavailable = false;
+      const started = speakText(
+        chunk.text,
+        lang,
+        () => {
+          if (!isAlive() || voiceUnavailable) return;
+          if (isPaused) return;
+          playChunkAt(idx + 1);
+        },
+        effectiveRate,
+        () => {
+          voiceUnavailable = true;
+          if (!isAlive()) return;
+          onNoVoiceAvailable?.();
+          finishAll();
+        }
+      );
+      if (!started && !voiceUnavailable) {
+        finishAll();
+      }
+    };
+
+    if (!useGemini || typeof Audio === 'undefined') {
+      playWithBrowserFallback();
+      return;
+    }
+
+    emitState('loading', idx);
+
+    void prefetchChunk(idx).then((audioUrl) => {
+      if (!isAlive()) return;
+
+      if (!audioUrl) {
+        playWithBrowserFallback();
+        return;
+      }
+
+      try {
+        const audio = new Audio(audioUrl);
+        if (slow) {
+          audio.playbackRate = 0.88;
+        }
+        activeAudioEl = audio;
+        usingBrowserFallback = false;
+
+        audio.onended = () => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          if (!isAlive()) return;
+          playChunkAt(idx + 1);
+        };
+
+        audio.onerror = () => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          if (!isAlive()) return;
+          playWithBrowserFallback();
+        };
+
+        if (isPaused) {
+          resumeAfterLoad = true;
+          emitState('paused', idx);
+          return;
+        }
+
+        emitState('playing', idx);
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            if (activeAudioEl === audio) activeAudioEl = null;
+            playWithBrowserFallback();
+          });
+        }
+      } catch {
+        playWithBrowserFallback();
+      }
+    });
+  };
+
+  playChunkAt(0);
+
+  return {
+    pause: () => {
+      if (!isAlive() || isPaused) return;
+      isPaused = true;
+      if (activeAudioEl) {
+        try {
+          activeAudioEl.pause();
+        } catch {
+          // Ignore pause errors
+        }
+      } else if (usingBrowserFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.pause();
+        } catch {
+          // Ignore synthesis pause errors
+        }
+      }
+      emitState('paused', currentIdx);
+    },
+    resume: () => {
+      if (!isAlive() || !isPaused) return;
+      isPaused = false;
+      if (activeAudioEl) {
+        resumeAfterLoad = false;
+        emitState('playing', currentIdx);
+        try {
+          const p = activeAudioEl.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              // Ignore resume play rejection
+            });
+          }
+        } catch {
+          // Ignore resume errors
+        }
+      } else if (resumeAfterLoad) {
+        resumeAfterLoad = false;
+        playChunkAt(currentIdx);
+      } else if (usingBrowserFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        emitState('playing', currentIdx);
+        try {
+          window.speechSynthesis.resume();
+        } catch {
+          playChunkAt(currentIdx);
+        }
+      } else {
+        playChunkAt(currentIdx);
+      }
+    },
+    stop: () => {
+      if (!isAlive()) return;
+      stopSpeaking();
+      onEnd?.();
+    },
+  };
 }
 
 interface BrowserRecognitionResultItem {

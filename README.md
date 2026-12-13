@@ -4,7 +4,7 @@
 
 **बोलिए, अर्ज़ी हम लिखेंगे — Speak it. We'll write it.**
 
-**[▶ Try Arzi live](https://arzi-voice-petition-writer.ai.studio)** · [Demo video](https://www.youtube.com/watch?v=bq0oWM2jVps)
+**[▶ Try Arzi live](https://arzi-voice-petition-writer-beta2.ai.studio)** · [Demo video](https://www.youtube.com/watch?v=bq0oWM2jVps)
 
 A voice-first civic petition writer for India that turns spoken problems in **13 Indian languages** into formal, state-routed government applications with embedded Noto-script PDFs, reads them back aloud, and tracks 30-day follow-ups and RTI First Appeals.
 

@@ -162,11 +162,15 @@ export function detectLanguageFromText(text: string): LanguageCode | null {
   }
 
   // Latin script: check Romanized Indian languages before English civic loanwords
-  if (KANGLISH_STRONG_REGEX.test(trimmed)) return 'kn';
-  if ((trimmed.match(KANGLISH_WORDS_REGEX) || []).length >= 2) return 'kn';
-
+  // Strong phrase matches win over shared single words (e.g. "illa" exists in both Tamil and Kannada).
   if (TANGLISH_STRONG_REGEX.test(trimmed)) return 'ta';
-  if ((trimmed.match(TANGLISH_WORDS_REGEX) || []).length >= 2) return 'ta';
+  if (KANGLISH_STRONG_REGEX.test(trimmed)) return 'kn';
+  const countDistinct = (re: RegExp) =>
+    new Set((trimmed.match(re) || []).map((w) => w.toLowerCase())).size;
+  const tanglishWords = countDistinct(TANGLISH_WORDS_REGEX);
+  const kanglishWords = countDistinct(KANGLISH_WORDS_REGEX);
+  if (tanglishWords >= 2 && tanglishWords >= kanglishWords) return 'ta';
+  if (kanglishWords >= 2) return 'kn';
 
   if (MANGLISH_STRONG_REGEX.test(trimmed)) return 'ml';
   if ((trimmed.match(MANGLISH_WORDS_REGEX) || []).length >= 2) return 'ml';
